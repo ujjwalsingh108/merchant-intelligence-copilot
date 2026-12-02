@@ -1,0 +1,1 @@
+# Cloud Run, Cloud SQL, Secret Manager resources

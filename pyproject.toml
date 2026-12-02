@@ -15,12 +15,12 @@ pydantic = "^2.6.4"
 pydantic-settings = "^2.2.1"     # For production-grade environment variable validation
 
 # --- AI, Orchestration & Observability ---
-langgraph = "^0.0.30"            # State machine for the agent workflow
-langchain = "^0.1.13"
-langchain-groq = "^0.1.2"        # Core wrapper for Groq
-langchain-anthropic = "^0.1.4"   # (Optional) If you want to use Claude 3.5 Sonnet
-langsmith = "^0.1.38"            # LLM tracing, evaluations, and observability
-tiktoken = "^0.6.0"              # Token counting for cost estimation
+langgraph = "*"            # State machine for the agent workflow
+langchain = "*"
+langchain-groq = "*"        # Core wrapper for Groq
+langchain-anthropic = "*"   # (Optional) If you want to use Claude 3.5 Sonnet
+langsmith = "*"            # LLM tracing, evaluations, and observability
+tiktoken = "*"              # Token counting for cost estimation
 
 # --- Database & Data Retrieval ---
 sqlalchemy = "^2.0.29"           # ORM and connection pooling
@@ -30,7 +30,7 @@ qdrant-client = "^1.8.2"         # Vector DB for semantic caching and schema RAG
 langchain-qdrant = "^0.1.1"      # LangChain integration for Qdrant
 
 # --- Sandboxing & Code Execution ---
-e2b-code-interpreter = "^0.0.10" # Secure, ephemeral Python sandboxing
+e2b-code-interpreter = "^2.11.0" # Secure, ephemeral Python sandboxing
 pandas = "^2.2.1"                # For local data transformations if needed before sending to LLM
 
 [tool.poetry.group.dev.dependencies]
