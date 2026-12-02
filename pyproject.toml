@@ -4,23 +4,24 @@ version = "0.1.0"
 description = "Agentic BI workflow for e-commerce merchants"
 authors = ["Ujjwal Singh <usingh2051@gmail.com>"]
 readme = "README.md"
+packages = [{ include = "app" }]
 
 [tool.poetry.dependencies]
 python = "^3.10"
 
 # --- Core API & Config ---
 fastapi = "^0.110.0"
-uvicorn = {extras = ["standard"], version = "^0.29.0"}
+uvicorn = { extras = ["standard"], version = "^0.29.0" }
 pydantic = "^2.6.4"
 pydantic-settings = "^2.2.1"     # For production-grade environment variable validation
 
 # --- AI, Orchestration & Observability ---
-langgraph = "*"            # State machine for the agent workflow
+langgraph = "*"                  # State machine for the agent workflow
 langchain = "*"
-langchain-groq = "*"        # Core wrapper for Groq
-langchain-anthropic = "*"   # (Optional) If you want to use Claude 3.5 Sonnet
-langsmith = "*"            # LLM tracing, evaluations, and observability
-tiktoken = "*"              # Token counting for cost estimation
+langchain-groq = "*"             # Core wrapper for Groq
+langchain-anthropic = "*"        # (Optional) If you want to use Claude 3.5 Sonnet
+langsmith = "*"                  # LLM tracing, evaluations, and observability
+tiktoken = "*"                   # Token counting for cost estimation
 
 # --- Database & Data Retrieval ---
 sqlalchemy = "^2.0.29"           # ORM and connection pooling
@@ -44,6 +45,18 @@ ragas = "^0.1.7"                 # Framework for evaluating RAG/Agent retrieval 
 ruff = "^0.3.4"                  # Fast linter (replaces flake8/isort)
 black = "^24.3.0"                # Code formatter
 mypy = "^1.9.0"                  # Static type checker
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
 
 [build-system]
 requires = ["poetry-core"]
