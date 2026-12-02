@@ -1,26 +1,35 @@
 # SQLAlchemy connection pooling for Postgres
 
-from sqlalchemy import create_engine
+from collections.abc import AsyncIterator
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
+
 from app.core.config import settings
+from app.core.logging import get_logger
 
-# Convert the Pydantic PostgresDsn to a string for SQLAlchemy
-# SQLAlchemy expects 'postgresql://' to use the default psycopg2 driver
-db_url = str(settings.DATABASE_URL)
+logger = get_logger(__name__)
 
-# Create a synchronous engine with connection pooling
-# Pool_pre_ping=True is a "Senior" move: it tests the connection before executing a query,
-# preventing the app from crashing if the database restarted in the background.
-engine = create_engine(
-    db_url, 
-    pool_pre_ping=True, 
-    pool_size=10, 
-    max_overflow=20
-)
+def create_async_db_engine(url: str | None = None) -> AsyncEngine:
+    return create_async_engine(
+        url or settings.async_database_url,
+        pool_pre_ping=True,
+        pool_size=settings.DB_POOL_SIZE,
+        max_overflow=settings.DB_MAX_OVERFLOW,
+    )
 
-def get_db_connection():
-    """
-    Dependency to yield a database connection.
-    Used for executing raw SQL safely.
-    """
-    with engine.connect() as connection:
+engine: AsyncEngine = create_async_db_engine()
+
+async def get_db_connection() -> AsyncIterator[AsyncConnection]:
+    async with engine.connect() as connection:
         yield connection
+
+async def check_db_health(db_engine: AsyncEngine | None = None) -> bool:
+    target_engine = db_engine or engine
+    try:
+        async with target_engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return True
+    except Exception as exc:
+        logger.error("Database health check failed: %s", exc)
+        return False
