@@ -30,6 +30,6 @@ async def check_db_health(db_engine: AsyncEngine | None = None) -> bool:
         async with target_engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         return True
-    except Exception as exc:
+    except Exception as exc:    # noqa: BLE001
         logger.error("Database health check failed: %s", exc)
         return False

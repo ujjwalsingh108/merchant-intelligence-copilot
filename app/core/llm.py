@@ -5,6 +5,7 @@ from langchain_groq import ChatGroq
 
 from app.core.config import settings
 
+
 def get_llm(temperature: float = 0.0, max_tokens: int = 2048) -> ChatGroq:
     return ChatGroq(
         api_key=settings.GROQ_API_KEY,

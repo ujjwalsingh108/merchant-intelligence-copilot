@@ -6,10 +6,10 @@ import pytest
 from pydantic import PostgresDsn, SecretStr
 
 from app.core.config import Settings
-from app.core.config import Settings
 from app.core.database import check_db_health
 from app.core.llm import get_llm, get_resilient_llm
 from app.core.logging import JsonFormatter
+
 
 def test_settings_url_conversion_and_secret_masking() -> None:
     cfg = Settings(

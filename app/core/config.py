@@ -3,6 +3,7 @@ from functools import lru_cache
 from pydantic import PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Merchant Intelligence Copilot"
     ENVIRONMENT: str = "local"
