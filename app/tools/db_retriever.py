@@ -41,7 +41,7 @@ def validate_read_only_sql(sql: str) -> str:
         raise SQLGuardrailError(msg)
 
     upper_sql = cleaned.upper()
-    if not (upper_sql.startswith("SELECT") or upper_sql.startswith("WITH")):
+    if not upper_sql.startswith(("SELECT", "WITH")):
         msg = "Only SELECT or WITH (CTE) queries are permitted."
         raise SQLGuardrailError(msg)
 

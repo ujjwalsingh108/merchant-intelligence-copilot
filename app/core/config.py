@@ -26,7 +26,14 @@ class Settings(BaseSettings):
 
     @property
     def sync_database_url(self) -> str:
-        return str(self.DATABASE_URL)
+        url = str(self.DATABASE_URL)
+        if url.startswith("postgresql+asyncpg://"):
+            return url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+        if url.startswith("postgresql+psycopg://"):
+            return url.replace("postgresql+psycopg://", "postgresql+psycopg2://", 1)
+        if url.startswith("postgresql://"):
+            return url.replace("postgresql://", "postgresql+psycopg2://", 1)
+        return url
 
     @property
     def async_database_url(self) -> str:

@@ -1,4 +1,4 @@
-# DDL for setting up the local Postgres database
+-- DDL for setting up the local Postgres database
 
 CREATE TABLE IF NOT EXISTS customers (
     customer_id VARCHAR(64) PRIMARY KEY,

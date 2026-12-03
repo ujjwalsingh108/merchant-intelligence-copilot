@@ -65,4 +65,3 @@ build-backend = "poetry.core.masonry.api"
 
 # --- Data Ingestion (Local Dev) ---
 kaggle = ">=1.6.0"               # CLI for downloading the Olist dataset
-six = *                          # Kaggle depends on it
