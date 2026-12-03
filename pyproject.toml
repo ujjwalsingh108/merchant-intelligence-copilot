@@ -8,6 +8,7 @@ packages = [{ include = "app" }]
 
 [tool.poetry.dependencies]
 python = "^3.10"
+fastembed = "^0.3.6"             # Lightweight local embeddings for Qdrant semantic cache
 
 # --- Core API & Config ---
 fastapi = "^0.110.0"
