@@ -18,7 +18,7 @@ def test_settings_url_conversion_and_secret_masking() -> None:
         E2B_API_KEY=SecretStr("e2b_test_key"),
     )
     assert cfg.async_database_url.startswith("postgresql+asyncpg://")
-    assert cfg.sync_database_url.startswith("postgresql://")
+    assert cfg.sync_database_url.startswith("postgresql+psycopg2://")
     assert "gsk_test_key" not in repr(cfg.GROQ_API_KEY)
     assert cfg.GROQ_MODEL == "openai/gpt-oss-20b"
 
