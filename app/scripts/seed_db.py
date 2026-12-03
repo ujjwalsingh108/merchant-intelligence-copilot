@@ -63,7 +63,7 @@ def clean_dataframe(table_name: str, df: pd.DataFrame) -> pd.DataFrame:
 
 def get_row_count(engine: Engine, table_name: str) -> int:
     with engine.connect() as conn:
-        result = conn.execute(text(f"SELECT COUNT(*) FROM {table_name}"))  # noqa: S608
+        result = conn.execute(text(f"SELECT COUNT(*) FROM {table_name}"))
         return int(result.scalar_one())
 
 

@@ -23,7 +23,7 @@ def build_schema_dictionary(engine: Engine) -> str:
 
     with engine.connect() as conn:
         for table in tables:
-            count_result = conn.execute(text(f"SELECT COUNT(*) FROM {table}"))  # noqa: S608
+            count_result = conn.execute(text(f"SELECT COUNT(*) FROM {table}"))
             row_count = int(count_result.scalar_one())
 
             pk_cols = set(inspector.get_pk_constraint(table, schema="public").get("constrained_columns", []))
