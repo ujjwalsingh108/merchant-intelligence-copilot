@@ -24,7 +24,7 @@ langsmith = "*"                  # LLM tracing, evaluations, and observability
 tiktoken = "*"                   # Token counting for cost estimation
 
 # --- Database & Data Retrieval ---
-sqlalchemy = "^2.0.29"           # ORM and connection pooling
+sqlalchemy = { extras = ["asyncio"], version = "^2.0.29" }  # ORM and connection pooling
 psycopg2-binary = "^2.9.9"       # PostgreSQL synchronous adapter
 asyncpg = "^0.29.0"              # PostgreSQL asynchronous adapter (recommended for FastAPI)
 qdrant-client = "^1.8.2"         # Vector DB for semantic caching and schema RAG
@@ -49,6 +49,7 @@ mypy = "^1.9.0"                  # Static type checker
 [tool.pytest.ini_options]
 pythonpath = ["."]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100
