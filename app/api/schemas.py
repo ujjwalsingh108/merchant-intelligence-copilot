@@ -38,3 +38,4 @@ class QueryResponse(BaseModel):
     chart_base64: str | None = None
     chart_error: str | None = None
     final_answer: str
+    cache_hit: bool = False
