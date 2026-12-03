@@ -102,7 +102,7 @@ class SemanticCache:
             await self.ensure_collection()
             vector = self._embed_fn(question)
             point_id = str(
-                uuid.UUID(hashlib.md5(question.strip().lower().encode()).hexdigest())  # noqa: S324
+                uuid.UUID(hashlib.md5(question.strip().lower().encode()).hexdigest())
             )
             payload = {
                 "question": question,

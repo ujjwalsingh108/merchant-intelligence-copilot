@@ -48,7 +48,7 @@ async def query_copilot(payload: QueryRequest) -> QueryResponse:
             needs_chart=payload.needs_chart,
             max_retries=payload.max_retries,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.exception("Unhandled error while running copilot workflow")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
