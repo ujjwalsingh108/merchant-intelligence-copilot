@@ -61,7 +61,7 @@ async def test_check_db_health_failure() -> None:
 def test_get_llm_initializes_chat_groq() -> None:
     llm = get_llm(temperature=0.0, max_tokens=1024)
     assert llm.model_name == "openai/gpt-oss-20b"
-    assert llm.temperature == 0.0
+    assert llm.temperature == pytest.approx(0.0, abs=1e-7)
 
     resilient = get_resilient_llm()
     assert resilient is not None
