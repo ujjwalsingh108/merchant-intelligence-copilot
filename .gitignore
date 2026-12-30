@@ -15,6 +15,7 @@ venv/
 .env
 *.local.env
 .env.*
+!.env.example
 
 # Modal temporary directories
 .modal/

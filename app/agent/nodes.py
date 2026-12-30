@@ -25,7 +25,7 @@ Rules:
 
 
 async def generate_sql_node(state: AgentState) -> dict[str, Any]:
-    question = state["question"]
+    question = state.get("question", "")
     error_feedback = state.get("sql_error")
     try:
         sql = await generate_sql(question=question, error_feedback=error_feedback)
@@ -79,7 +79,7 @@ def route_after_sql_execution(state: AgentState) -> str:
 
 
 async def generate_chart_node(state: AgentState) -> dict[str, Any]:
-    question = state["question"]
+    question = state.get("question", "")
     columns = state.get("columns", [])
     rows = state.get("rows", [])
 
@@ -112,7 +112,7 @@ async def synthesize_answer_node(
         return {
             "final_answer": (
                 "I could not complete this query after multiple attempts. "
-                f"Last error: {state['sql_error']}"
+                f"Last error: {state.get('sql_error')}"
             )
         }
 
@@ -121,7 +121,7 @@ async def synthesize_answer_node(
     preview = json.dumps(rows[:25], default=str, indent=2)
 
     user_prompt = (
-        f"Question: {state['question']}\n"
+        f"Question: {state.get('question', '')}\n"
         f"SQL Executed: {state.get('sql_query')}\n"
         f"Row Count: {state.get('row_count', 0)} (Truncated: {state.get('truncated', False)})\n"
         f"Chart Generated: {bool(state.get('chart_base64'))}\n"

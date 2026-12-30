@@ -1,9 +1,40 @@
+import uuid
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app.api.dependencies import AuthPrincipal, get_verified_principal
+from app.auth.models import AuthSession, User
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def verified_principal_override():
+    now = datetime.now(UTC)
+    user = User(
+        id=uuid.uuid4(),
+        email="verified@example.com",
+        password_hash="unused",
+        email_verified_at=now,
+        status="active",
+    )
+    session = AuthSession(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        family_id=uuid.uuid4(),
+        refresh_token_hash="unused",
+        refresh_expires_at=now,
+        absolute_expires_at=now,
+    )
+    app.dependency_overrides[get_verified_principal] = lambda: AuthPrincipal(
+        user=user,
+        session=session,
+        memberships=[],
+    )
+    yield
+    app.dependency_overrides.pop(get_verified_principal, None)
 
 
 @pytest.mark.asyncio
@@ -13,12 +44,11 @@ async def test_health_endpoint_ok() -> None:
             transport=ASGITransport(app=app),
             base_url="http://test",
         ) as client:
-            response = await client.get("/health")
+            response = await client.get("/health/ready")
 
     assert response.status_code == 200
     body = response.json()
-    assert body["status"] == "ok"
-    assert body["database"] == "connected"
+    assert body == {"status": "ok"}
 
 
 @pytest.mark.asyncio
@@ -28,12 +58,11 @@ async def test_health_endpoint_degraded() -> None:
             transport=ASGITransport(app=app),
             base_url="http://test",
         ) as client:
-            response = await client.get("/health")
+            response = await client.get("/health/ready")
 
     assert response.status_code == 200
     body = response.json()
-    assert body["status"] == "degraded"
-    assert body["database"] == "unreachable"
+    assert body == {"status": "degraded"}
 
 
 @pytest.mark.asyncio
@@ -58,6 +87,7 @@ async def test_query_endpoint_success() -> None:
             response = await client.post(
                 "/api/v1/query",
                 json={"question": "Top states by revenue", "needs_chart": True},
+                headers={"Authorization": "Bearer test-token"},
             )
 
     assert response.status_code == 200
@@ -73,7 +103,11 @@ async def test_query_endpoint_validates_short_question() -> None:
         transport=ASGITransport(app=app),
         base_url="http://test",
     ) as client:
-        response = await client.post("/api/v1/query", json={"question": "hi"})
+        response = await client.post(
+            "/api/v1/query",
+            json={"question": "hi"},
+            headers={"Authorization": "Bearer test-token"},
+        )
 
     assert response.status_code == 422
 
@@ -91,6 +125,7 @@ async def test_query_endpoint_handles_internal_error() -> None:
             response = await client.post(
                 "/api/v1/query",
                 json={"question": "Total orders by status"},
+                headers={"Authorization": "Bearer test-token"},
             )
 
     assert response.status_code == 500

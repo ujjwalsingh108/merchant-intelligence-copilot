@@ -5,8 +5,6 @@ from pydantic import BaseModel, Field
 
 class HealthResponse(BaseModel):
     status: str
-    database: str
-    environment: str
 
 
 class QueryRequest(BaseModel):

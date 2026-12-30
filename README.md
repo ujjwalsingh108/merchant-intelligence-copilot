@@ -2,6 +2,10 @@
 
 Merchant Intelligence Copilot is a FastAPI application that turns natural-language merchant questions into PostgreSQL queries for an Olist e-commerce database, executes them through read-only database guardrails, optionally creates a chart in an E2B sandbox, and returns an LLM-generated answer. The implementation also caches successful query results in Qdrant using a local FastEmbed embedding model.
 
+## Authentication setup
+
+Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Copy `.env.example` to `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, apply migrations with `alembic upgrade head`, and start with `make run`. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, useSend configuration, and known limitations.
+
 ## 1. Objective
 
 - **Problem solved:** Reduce the need for custom SQL or static dashboards when a merchant wants to analyze orders, customers, products, sellers, payments, reviews, and freight.

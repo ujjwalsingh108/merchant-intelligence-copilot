@@ -30,6 +30,11 @@ psycopg2-binary = "^2.9.9"       # PostgreSQL synchronous adapter
 asyncpg = "^0.29.0"              # PostgreSQL asynchronous adapter (recommended for FastAPI)
 qdrant-client = "^1.8.2"         # Vector DB for semantic caching and schema RAG
 langchain-qdrant = "^0.1.1"      # LangChain integration for Qdrant
+alembic = "^1.13.1"
+PyJWT = "^2.8.0"
+argon2-cffi = "^23.1.0"
+aiosqlite = "^0.20.0"
+email-validator = "^2.1.1"
 
 # --- Sandboxing & Code Execution ---
 e2b-code-interpreter = "^2.11.0" # Secure, ephemeral Python sandboxing
