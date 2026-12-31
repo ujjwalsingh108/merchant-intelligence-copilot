@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.auth.email import EmailMessage, ResendEmailProvider
 from app.auth.routes import get_email_provider
@@ -306,6 +307,15 @@ def test_staging_requires_resend_configuration(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(settings, "AUTH_JWT_SECRET", "a" * 32)
     monkeypatch.setattr(settings, "AUTH_COOKIE_SECURE", True)
     monkeypatch.setattr(settings, "AUTH_CORS_ALLOWED_ORIGINS", "https://app.example.com")
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", "app.example.com")
+    monkeypatch.setattr(settings, "API_DOCS_ENABLED", False)
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_FAIL_CLOSED", True)
+    monkeypatch.setattr(
+        settings,
+        "RATE_LIMIT_REDIS_URL",
+        SecretStr("rediss://redis.example.com:6379/0"),
+    )
     monkeypatch.setattr(settings, "AUTH_ACTION_BASE_URL", "https://app.example.com/auth/action")
     monkeypatch.setattr(
         settings,
@@ -322,6 +332,58 @@ def test_staging_requires_resend_configuration(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(settings, "ANALYTICS_RUNTIME_DATABASE_ROLE", "analytics_runtime")
     monkeypatch.setattr(settings, "EMAIL_FROM", "sender@example.com")
     monkeypatch.setattr(settings, "RESEND_API_KEY", "test-key")
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", False)
+    with pytest.raises(RuntimeError, match="Secure, fail-closed Redis rate limiting"):
+        validate_auth_startup()
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_FAIL_CLOSED", False)
+    with pytest.raises(RuntimeError, match="Secure, fail-closed Redis rate limiting"):
+        validate_auth_startup()
+    monkeypatch.setattr(settings, "RATE_LIMIT_FAIL_CLOSED", True)
+
+    monkeypatch.setattr(
+        settings,
+        "RATE_LIMIT_REDIS_URL",
+        SecretStr("redis://redis.example.com:6379/0"),
+    )
+    with pytest.raises(RuntimeError, match="Secure, fail-closed Redis rate limiting"):
+        validate_auth_startup()
+    monkeypatch.setattr(
+        settings,
+        "RATE_LIMIT_REDIS_URL",
+        SecretStr("rediss://redis.example.com:6379/0"),
+    )
+    for local_redis_url in (
+        "rediss://localhost:6379/0",
+        "rediss://127.0.0.1:6379/0",
+        "rediss://0.0.0.0:6379/0",
+        "rediss://redis.localhost:6379/0",
+    ):
+        monkeypatch.setattr(settings, "RATE_LIMIT_REDIS_URL", SecretStr(local_redis_url))
+        with pytest.raises(RuntimeError, match="Secure, fail-closed Redis rate limiting"):
+            validate_auth_startup()
+    monkeypatch.setattr(
+        settings,
+        "RATE_LIMIT_REDIS_URL",
+        SecretStr("rediss://redis.example.com:6379/0"),
+    )
+
+    monkeypatch.setattr(settings, "API_DOCS_ENABLED", True)
+    with pytest.raises(RuntimeError, match="API_DOCS_ENABLED=false"):
+        validate_auth_startup()
+    monkeypatch.setattr(settings, "API_DOCS_ENABLED", False)
+
+    monkeypatch.setattr(settings, "AUTH_CORS_ALLOWED_ORIGINS", "https://localhost")
+    with pytest.raises(RuntimeError, match="non-local HTTPS"):
+        validate_auth_startup()
+    monkeypatch.setattr(settings, "AUTH_CORS_ALLOWED_ORIGINS", "https://app.example.com")
+
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", "localhost")
+    with pytest.raises(RuntimeError, match="non-local ALLOWED_HOSTS"):
+        validate_auth_startup()
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", "app.example.com")
 
     monkeypatch.setattr(settings, "EMAIL_PROVIDER", "fake")
     with pytest.raises(RuntimeError, match="EMAIL_PROVIDER=resend"):
@@ -354,6 +416,15 @@ def test_deployment_environment_alone_enforces_staging_auth_settings(
     monkeypatch.setattr(settings, "AUTH_JWT_SECRET", "a" * 32)
     monkeypatch.setattr(settings, "AUTH_COOKIE_SECURE", True)
     monkeypatch.setattr(settings, "AUTH_CORS_ALLOWED_ORIGINS", "https://app.example.com")
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", "app.example.com")
+    monkeypatch.setattr(settings, "API_DOCS_ENABLED", False)
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "RATE_LIMIT_FAIL_CLOSED", True)
+    monkeypatch.setattr(
+        settings,
+        "RATE_LIMIT_REDIS_URL",
+        SecretStr("rediss://redis.example.com:6379/0"),
+    )
     monkeypatch.setattr(settings, "AUTH_ACTION_BASE_URL", "https://app.example.com/auth/action")
     monkeypatch.setattr(
         settings,

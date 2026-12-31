@@ -15,6 +15,7 @@ fastapi = "^0.110.0"
 uvicorn = { extras = ["standard"], version = "^0.29.0" }
 pydantic = "^2.6.4"
 pydantic-settings = "^2.2.1"     # For production-grade environment variable validation
+redis = "^5.2.0"                 # Distributed rate-limit storage
 
 # --- AI, Orchestration & Observability ---
 langgraph = "*"                  # State machine for the agent workflow
@@ -57,7 +58,7 @@ mypy = "^1.9.0"                  # Static type checker
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["integration: disposable PostgreSQL and Qdrant integration tests"]
+markers = ["integration: disposable service-backed integration tests"]
 
 [tool.ruff]
 line-length = 100

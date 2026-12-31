@@ -2,6 +2,7 @@ import hashlib
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +17,7 @@ from app.auth.tenant import TenantContext
 from app.core.application_database import application_engine, get_application_db
 from app.core.database import check_db_health
 from app.core.logging import get_logger
+from app.core.rate_limit import enforce_rate_limits, scope_rule
 from app.tools.semantic_cache import semantic_cache
 
 logger = get_logger(__name__)
@@ -34,10 +36,17 @@ async def health_check() -> HealthResponse:
 
 
 @router.get("/health/ready", response_model=HealthResponse, tags=["System"])
-async def readiness() -> HealthResponse:
+async def readiness(request: Request) -> HealthResponse:
     analytics_ok = await check_db_health()
     application_ok = await check_db_health(application_engine)
-    return HealthResponse(status="ok" if analytics_ok and application_ok else "degraded")
+    try:
+        rate_limit_ok = await request.app.state.rate_limiter.ping()
+    except (RedisError, OSError, TimeoutError):
+        logger.exception("Rate-limit readiness check failed")
+        rate_limit_ok = False
+    return HealthResponse(
+        status="ok" if analytics_ok and application_ok and rate_limit_ok else "degraded"
+    )
 
 
 @router.get("/api/v1/company/current")
@@ -104,7 +113,7 @@ async def invalidate_company_cache(
             company_id=tenant.company_id,
             event_type="cache_invalidation",
             outcome="success",
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=getattr(request.state, "request_id", None),
             metadata_={"data_source_id": str(tenant.data_source_id)},
         )
     )
@@ -144,6 +153,19 @@ async def query_copilot(
     db: Annotated[AsyncSession, Depends(get_application_db)],
 ) -> QueryResponse:
     validate_csrf(request)
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule(
+                "query-ip",
+                getattr(request.state, "client_ip", "unknown"),
+                30,
+                60,
+            ),
+            scope_rule("query-user", str(tenant.user_id), 20, 60),
+            scope_rule("query-company", str(tenant.company_id), 60, 60),
+        ],
+    )
     if tenant.data_source_id is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -166,7 +188,7 @@ async def query_copilot(
                 company_id=tenant.company_id,
                 event_type="query_execution",
                 outcome="success",
-                request_id=request.headers.get("X-Request-ID"),
+                request_id=getattr(request.state, "request_id", None),
                 metadata_={
                     "data_source_id": str(tenant.data_source_id),
                     "cache_hit": True,
@@ -209,7 +231,7 @@ async def query_copilot(
                 company_id=tenant.company_id,
                 event_type="query_execution",
                 outcome="failure",
-                request_id=request.headers.get("X-Request-ID"),
+                request_id=getattr(request.state, "request_id", None),
                 metadata_={
                     "data_source_id": str(tenant.data_source_id),
                     "cache_hit": False,
@@ -235,7 +257,7 @@ async def query_copilot(
             company_id=tenant.company_id,
             event_type="query_execution",
             outcome="success",
-            request_id=request.headers.get("X-Request-ID"),
+            request_id=getattr(request.state, "request_id", None),
             metadata_={
                 "data_source_id": str(tenant.data_source_id),
                 "cache_hit": False,

@@ -67,6 +67,70 @@ def test_settings_ignore_empty_application_runtime_url_environment_value(
     assert cfg.APPLICATION_RUNTIME_DATABASE_URL is None
 
 
+def test_settings_reject_cors_origins_with_paths() -> None:
+    with pytest.raises(ValueError, match="AUTH_CORS_ALLOWED_ORIGINS"):
+        Settings(
+            _env_file=None,
+            AUTH_CORS_ALLOWED_ORIGINS="https://app.example.com/",
+            GROQ_API_KEY=SecretStr("gsk_test_key"),
+            E2B_API_KEY=SecretStr("e2b_test_key"),
+        )
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://app.example.com:invalid",
+        "https://*.example.com",
+    ],
+)
+def test_settings_reject_invalid_cors_origins(origin: str) -> None:
+    with pytest.raises(ValueError, match="AUTH_CORS_ALLOWED_ORIGINS"):
+        Settings(
+            AUTH_CORS_ALLOWED_ORIGINS=origin,
+            GROQ_API_KEY=SecretStr("gsk_test_key"),
+            E2B_API_KEY=SecretStr("e2b_test_key"),
+        )
+
+
+@pytest.mark.parametrize("size", [1023, 10_485_761])
+def test_settings_reject_body_limits_outside_bounds(size: int) -> None:
+    with pytest.raises(ValueError):
+        Settings(
+            MAX_REQUEST_BODY_BYTES=size,
+            GROQ_API_KEY=SecretStr("gsk_test_key"),
+            E2B_API_KEY=SecretStr("e2b_test_key"),
+        )
+
+
+@pytest.mark.parametrize("cidr", ["not-a-cidr", "0.0.0.0/0", "::/0"])
+def test_settings_reject_invalid_or_unbounded_proxy_networks(cidr: str) -> None:
+    with pytest.raises(ValueError, match="TRUSTED_PROXY_CIDRS"):
+        Settings(
+            TRUSTED_PROXY_CIDRS=cidr,
+            GROQ_API_KEY=SecretStr("gsk_test_key"),
+            E2B_API_KEY=SecretStr("e2b_test_key"),
+        )
+
+
+@pytest.mark.parametrize(
+    "redis_url",
+    [
+        "https://redis.example.com/0",
+        "redis://redis.example.com:70000/0",
+        "redis://redis.example.com/",
+        "rediss://redis.example.com/0#fragment",
+    ],
+)
+def test_settings_reject_invalid_redis_urls(redis_url: str) -> None:
+    with pytest.raises(ValueError, match="RATE_LIMIT_REDIS_URL"):
+        Settings(
+            RATE_LIMIT_REDIS_URL=SecretStr(redis_url),
+            GROQ_API_KEY=SecretStr("gsk_test_key"),
+            E2B_API_KEY=SecretStr("e2b_test_key"),
+        )
+
+
 def test_auth_cookies_are_secure_for_production_deployment_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -78,9 +142,7 @@ def test_auth_cookies_are_secure_for_production_deployment_environment(
     set_auth_cookies(response, "access", "refresh", "csrf", 900, 30)
 
     cookies = [
-        value.decode("latin-1")
-        for name, value in response.raw_headers
-        if name == b"set-cookie"
+        value.decode("latin-1") for name, value in response.raw_headers if name == b"set-cookie"
     ]
     assert len(cookies) == 3
     assert all("; secure" in cookie.lower() for cookie in cookies)

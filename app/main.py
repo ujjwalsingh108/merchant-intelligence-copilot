@@ -1,32 +1,41 @@
+import ipaddress
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.engine import make_url
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import Response
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.routes import router
 from app.auth.routes import router as auth_router
 from app.core.application_database import application_engine
 from app.core.config import settings
 from app.core.database import engine
+from app.core.http_middleware import (
+    BodySizeLimitMiddleware,
+    RateLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+    security_header_values,
+)
 from app.core.logging import get_logger, setup_logging
+from app.core.rate_limit import RedisRateLimiter
 
 logger = get_logger(__name__)
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        response: Response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        if request.url.path.startswith("/api/v1/auth"):
-            response.headers.setdefault("Cache-Control", "no-store")
-        return response
+def _is_local_host(host: str) -> bool:
+    normalized = host.rstrip(".").lower()
+    if normalized in {"localhost", "test", "testserver"} or normalized.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified or address.is_link_local
 
 
 def validate_auth_startup() -> None:
@@ -76,12 +85,29 @@ def validate_auth_startup() -> None:
             raise RuntimeError("Unsafe staging/production auth configuration")
         if settings.AUTH_COOKIE_SECURE is not True:
             raise RuntimeError("AUTH_COOKIE_SECURE=true is required outside local development")
-        if (
-            not settings.AUTH_CORS_ALLOWED_ORIGINS.strip()
-            or "*" in settings.AUTH_CORS_ALLOWED_ORIGINS
+        if any(
+            urlsplit(origin).scheme != "https" or _is_local_host(urlsplit(origin).hostname or "")
+            for origin in settings.cors_allowed_origins
         ):
             raise RuntimeError(
-                "Explicit AUTH_CORS_ALLOWED_ORIGINS is required outside local development"
+                "AUTH_CORS_ALLOWED_ORIGINS must use non-local HTTPS origins outside local development"
+            )
+        allowed_hosts = settings.allowed_hosts
+        if not allowed_hosts or any(_is_local_host(host) for host in allowed_hosts):
+            raise RuntimeError(
+                "Explicit non-local ALLOWED_HOSTS are required outside local development"
+            )
+        if settings.API_DOCS_ENABLED is True:
+            raise RuntimeError("API_DOCS_ENABLED=false is required outside local development")
+        redis_url = urlsplit(settings.RATE_LIMIT_REDIS_URL.get_secret_value())
+        if (
+            not settings.RATE_LIMIT_ENABLED
+            or not settings.RATE_LIMIT_FAIL_CLOSED
+            or redis_url.scheme != "rediss"
+            or _is_local_host(redis_url.hostname or "")
+        ):
+            raise RuntimeError(
+                "Secure, fail-closed Redis rate limiting is required outside local development"
             )
         if not settings.AUTH_ACTION_BASE_URL.lower().startswith("https://"):
             raise RuntimeError("AUTH_ACTION_BASE_URL must use HTTPS outside local development")
@@ -93,8 +119,16 @@ def validate_auth_startup() -> None:
             raise RuntimeError(
                 "A verified Resend sender EMAIL_FROM is required outside local development"
             )
-        if settings.AUTH_COOKIE_SECURE is not True:
-            raise RuntimeError("AUTH_COOKIE_SECURE=true is required outside local development")
+
+
+async def unhandled_exception_handler(request: Request, _exc: Exception) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", None)
+    logger.error("Unhandled request error (request_id=%s)", request_id)
+    return JSONResponse(
+        {"detail": {"code": "internal_error"}},
+        status_code=500,
+        headers=security_header_values(request.scope),
+    )
 
 
 @asynccontextmanager
@@ -105,26 +139,52 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
     await engine.dispose()
     await application_engine.dispose()
+    await _app.state.rate_limiter.close()
     logger.info("Shutdown complete; database engine disposed.")
 
 
 def create_app() -> FastAPI:
+    is_local = (
+        settings.APP_ENV.strip().lower() == "local"
+        and settings.ENVIRONMENT.strip().lower() in {"local", "docker"}
+    )
+    docs_enabled = settings.API_DOCS_ENABLED if settings.API_DOCS_ENABLED is not None else is_local
     app = FastAPI(
         title=settings.PROJECT_NAME,
         version="0.1.0",
         lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+        exception_handlers={Exception: unhandled_exception_handler},
     )
+    app.state.rate_limiter = RedisRateLimiter()
 
-    allowed_origins = [
-        origin.strip() for origin in settings.AUTH_CORS_ALLOWED_ORIGINS.split(",") if origin.strip()
-    ]
+    app.add_middleware(
+        RateLimitMiddleware,
+    )
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=settings.allowed_hosts,
+        www_redirect=False,
+    )
+    app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=settings.MAX_REQUEST_BODY_BYTES)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=allowed_origins,
+        allow_origins=settings.cors_allowed_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"],
+        expose_headers=[
+            "X-Request-ID",
+            "RateLimit-Limit",
+            "RateLimit-Remaining",
+            "RateLimit-Reset",
+            "Retry-After",
+        ],
+        max_age=600,
     )
+    app.add_middleware(RequestContextMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(router)
     app.include_router(auth_router)

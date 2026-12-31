@@ -1,6 +1,9 @@
+import ipaddress
+import re
 from functools import lru_cache
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -36,6 +39,13 @@ class Settings(BaseSettings):
     AUTH_COOKIE_SECURE: bool | None = None
     AUTH_COOKIE_SAMESITE: str = "lax"
     AUTH_CORS_ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    ALLOWED_HOSTS: str = "localhost,127.0.0.1,testserver,test"
+    TRUSTED_PROXY_CIDRS: str = ""
+    MAX_REQUEST_BODY_BYTES: int = Field(default=1_048_576, ge=1_024, le=10_485_760)
+    API_DOCS_ENABLED: bool | None = None
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_FAIL_CLOSED: bool = True
+    RATE_LIMIT_REDIS_URL: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
     AUTH_ACTION_BASE_URL: str = "http://localhost:8000/auth/action"
     EMAIL_PROVIDER: str = "console"
     EMAIL_FROM: str = "no-reply@example.local"
@@ -56,6 +66,101 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
         extra="ignore",
     )
+
+    @field_validator("AUTH_CORS_ALLOWED_ORIGINS")
+    @classmethod
+    def validate_cors_origins(cls, value: str) -> str:
+        if value.strip() == "[]":
+            return value
+        for origin in _comma_separated(value):
+            parsed = urlsplit(origin)
+            try:
+                port = parsed.port
+            except ValueError:
+                raise ValueError("AUTH_CORS_ALLOWED_ORIGINS must contain HTTP(S) origins") from None
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or parsed.path != ""
+                or parsed.query
+                or parsed.fragment
+                or "*" in origin
+                or (port is not None and not 1 <= port <= 65535)
+            ):
+                raise ValueError("AUTH_CORS_ALLOWED_ORIGINS must contain HTTP(S) origins")
+        return value
+
+    @field_validator("ALLOWED_HOSTS")
+    @classmethod
+    def validate_allowed_hosts(cls, value: str) -> str:
+        for host in _comma_separated(value):
+            if host == "*" or "/" in host or "://" in host:
+                raise ValueError("ALLOWED_HOSTS must contain explicit hostnames or IP addresses")
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                labels = host.rstrip(".").split(".")
+                if len(host) > 253 or any(
+                    not label
+                    or len(label) > 63
+                    or label[0] == "-"
+                    or label[-1] == "-"
+                    or not all(char.isalnum() or char == "-" for char in label)
+                    for label in labels
+                ):
+                    raise ValueError(
+                        "ALLOWED_HOSTS must contain explicit hostnames or IP addresses"
+                    ) from None
+        return value
+
+    @field_validator("TRUSTED_PROXY_CIDRS")
+    @classmethod
+    def validate_trusted_proxy_cidrs(cls, value: str) -> str:
+        for cidr in _comma_separated(value):
+            try:
+                network = ipaddress.ip_network(cidr, strict=False)
+            except ValueError:
+                raise ValueError("TRUSTED_PROXY_CIDRS must contain valid CIDR ranges") from None
+            if network.prefixlen == 0:
+                raise ValueError("TRUSTED_PROXY_CIDRS cannot trust an entire address family")
+        return value
+
+    @field_validator("RATE_LIMIT_REDIS_URL")
+    @classmethod
+    def validate_rate_limit_redis_url(cls, value: SecretStr) -> SecretStr:
+        parsed = urlsplit(value.get_secret_value())
+        try:
+            port = parsed.port
+        except ValueError:
+            raise ValueError("RATE_LIMIT_REDIS_URL must use a valid port") from None
+        if (
+            parsed.scheme not in {"redis", "rediss"}
+            or not parsed.hostname
+            or not re.fullmatch(r"/\d+", parsed.path)
+            or parsed.fragment
+            or (port is not None and not 1 <= port <= 65535)
+        ):
+            raise ValueError("RATE_LIMIT_REDIS_URL must be a Redis URL with a database number")
+        return value
+
+    @property
+    def cors_allowed_origins(self) -> list[str]:
+        if self.AUTH_CORS_ALLOWED_ORIGINS.strip() == "[]":
+            return []
+        return _comma_separated(self.AUTH_CORS_ALLOWED_ORIGINS)
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        return _comma_separated(self.ALLOWED_HOSTS)
+
+    @property
+    def trusted_proxy_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        return tuple(
+            ipaddress.ip_network(cidr, strict=False)
+            for cidr in _comma_separated(self.TRUSTED_PROXY_CIDRS)
+        )
 
     @property
     def application_async_database_url(self) -> str:
@@ -94,6 +199,10 @@ def _async_postgres_url(url: str) -> str:
     if url.startswith("postgresql+psycopg://"):
         return url.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
     return url
+
+
+def _comma_separated(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def _runtime_database_host(url: str, environment: str) -> str:

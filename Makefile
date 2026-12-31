@@ -19,7 +19,7 @@ typecheck:
 check: lint typecheck test
 
 run:
-	uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+	uvicorn app.main:app --reload --host 0.0.0.0 --port 8000 --no-server-header
 
 migrate:
 	alembic upgrade head

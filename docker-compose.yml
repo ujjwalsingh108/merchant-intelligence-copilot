@@ -39,6 +39,19 @@ services:
       - qdrant_data:/qdrant/storage
     restart: unless-stopped
 
+  redis:
+    image: redis:7-alpine
+    container_name: merchant_copilot_redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
   api:
     build: .
     container_name: merchant_copilot_api
@@ -51,6 +64,13 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,testserver,test}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+      MAX_REQUEST_BODY_BYTES: ${MAX_REQUEST_BODY_BYTES:-1048576}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      RATE_LIMIT_FAIL_CLOSED: ${RATE_LIMIT_FAIL_CLOSED:-true}
+      RATE_LIMIT_REDIS_URL: redis://redis:6379/0
       APPLICATION_RUNTIME_DATABASE_URL: ${APPLICATION_RUNTIME_DATABASE_URL}
       APPLICATION_RUNTIME_DATABASE_ROLE: ${APPLICATION_RUNTIME_DATABASE_ROLE}
       ANALYTICS_DATABASE_URL: ${ANALYTICS_DATABASE_URL}
@@ -87,6 +107,8 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+      redis:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

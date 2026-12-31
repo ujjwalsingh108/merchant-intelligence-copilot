@@ -4,7 +4,7 @@ Merchant Intelligence Copilot is a FastAPI application that turns natural-langua
 
 ## Authentication setup
 
-Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Add the required local settings directly to the ignored `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, configure `APPLICATION_ADMIN_DATABASE_URL` for the local application database, then apply migrations with `alembic upgrade head` and start with `make run`. For real delivery, merge `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` into the existing `.env`; `EMAIL_FROM` must use a verified Resend sending domain. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, Resend configuration, and known limitations.
+Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Add the required local settings directly to the ignored `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, configure `APPLICATION_ADMIN_DATABASE_URL` for the local application database, apply migrations with `alembic upgrade head`, start Redis with `docker compose up -d redis`, then start with `make run`. For real delivery, merge `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` into the existing `.env`; `EMAIL_FROM` must use a verified Resend sending domain. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, Resend configuration, and known limitations.
 
 PR-003 tenant isolation architecture, including active-company selection, data sources, SQL role/search-path behavior, RLS migration, and semantic-cache scoping, is documented in [docs/tenant-isolation.md](docs/tenant-isolation.md).
 
@@ -23,7 +23,7 @@ Docker Compose passes explicit runtime settings to the API; migration and tenant
   - Generate matplotlib code and execute it in an E2B sandbox.
   - Synthesize a concise answer from the returned rows.
   - Expose database health and application environment through a health endpoint.
-- **What it explicitly does not do:** It does not implement authentication, authorization, tenancy, rate limiting, a queue or worker system, ORM entities, a frontend, or a production-ready evaluation runner. The corresponding files contain placeholders or comments where these features might be added.
+- **What it explicitly does not do:** It does not include a queue or worker system, a browser frontend, or a production-ready evaluation runner. Authentication, company authorization/tenant isolation, and Redis-backed rate limits exist, but this API is not yet a production launch claim.
 
 ## 2. Tech Stack
 
@@ -38,6 +38,7 @@ Docker Compose passes explicit runtime settings to the API; migration and tenant
 | Database | PostgreSQL | [app/data/olist_schema.sql](app/data/olist_schema.sql), [docker-compose.yml](docker-compose.yml) |
 | Database access | SQLAlchemy async/sync engines, asyncpg and psycopg2 | [app/core/database.py](app/core/database.py), [pyproject.toml](pyproject.toml) |
 | Chart execution | E2B code interpreter and matplotlib | [app/tools/chart_generator.py](app/tools/chart_generator.py) |
+| Rate limiting | Redis-backed atomic sliding windows and login lockout | [app/core/rate_limit.py](app/core/rate_limit.py), [docker-compose.yml](docker-compose.yml) |
 | Data ingestion | pandas and SQLAlchemy | [app/scripts/seed_db.py](app/scripts/seed_db.py) |
 | Testing | pytest, pytest-asyncio, HTTPX | [pyproject.toml](pyproject.toml), [app/tests/](app/tests/) |
 | Lint and types | Ruff and mypy | [pyproject.toml](pyproject.toml), [Makefile](Makefile) |
@@ -78,6 +79,7 @@ flowchart LR
 .
 ├── app/                         # Python application package
 │   ├── main.py                  # FastAPI app creation and lifespan
+│   ├── auth/                    # Identity, sessions, auth routes, and company memberships
 │   ├── agent/                   # LangGraph workflow, nodes, state, prompt constants
 │   ├── api/                     # Routes and Pydantic API request/response schemas
 │   ├── core/                    # Settings, database engine, LLM factory, JSON logging
@@ -91,7 +93,7 @@ flowchart LR
 ├── app/tests/                   # Unit and async integration-style pytest tests
 ├── .github/workflows/           # CI and deployment workflow placeholders
 ├── Dockerfile                   # Multi-stage API container build
-├── docker-compose.yml           # Local PostgreSQL, pgAdmin, Qdrant, and API services
+├── docker-compose.yml           # Local PostgreSQL, pgAdmin, Qdrant, Redis, and API services
 ├── Makefile                     # Verified shortcut commands
 ├── pyproject.toml               # Package metadata, dependencies, pytest, Ruff, and mypy settings
 ├── .env                         # Local environment values; excluded from version control by .gitignore
@@ -104,10 +106,11 @@ flowchart LR
 
 | Folder or Key File | Responsibility | Imports From | Used By | Side Effects |
 |---|---|---|---|---|
-| [app/main.py](app/main.py) | Creates FastAPI app, configures CORS and lifespan | [app/api/routes.py](app/api/routes.py), [app/core/config.py](app/core/config.py), [app/core/database.py](app/core/database.py), [app/core/logging.py](app/core/logging.py) | Uvicorn/Docker command and tests | Engine disposal on shutdown; logging setup |
-| [app/api/routes.py](app/api/routes.py) | Registers `/health` and `/api/v1/query` | Agent graph, API schemas, settings, database health, semantic cache | FastAPI app | Qdrant reads/writes, LLM/DB/chart calls through graph, HTTP 500 error |
+| [app/main.py](app/main.py) | Creates FastAPI app, configures CORS, security middleware, Redis limiter, and lifespan | API/auth routers, settings, database, logging, Redis limiter | Uvicorn/Docker command and tests | Engine and Redis disposal on shutdown |
+| [app/api/routes.py](app/api/routes.py) | Registers health, company, audit, and query endpoints | Agent graph, API schemas, tenant dependencies, database health, semantic cache | FastAPI app | Qdrant reads/writes, LLM/DB/chart calls through graph, HTTP errors |
+| [app/auth/routes.py](app/auth/routes.py) | Registers account, session, and company-switch auth endpoints | Auth service, models, verified-principal dependency, Redis rate-limit service | FastAPI app | Auth state changes, email actions, audit records |
 | [app/api/schemas.py](app/api/schemas.py) | Pydantic validation and response models | Pydantic | API routes | None |
-| [app/api/dependencies.py](app/api/dependencies.py) | Placeholder comment only | None | Not used | None |
+| [app/api/dependencies.py](app/api/dependencies.py) | Authenticates principals, resolves tenant context, checks roles/permissions, and validates CSRF | Auth models, application DB, config, rate-limit service | Protected API/auth routes | Database lookups and request rejection |
 | [app/schemas/api_models.py](app/schemas/api_models.py) | Placeholder comment only | None | Not used | None |
 | [app/core/config.py](app/core/config.py) | Loads and validates settings from environment/.env | Pydantic settings | Main, database, LLM, tools, scripts | Reads local environment |
 | [app/core/database.py](app/core/database.py) | Creates the async SQLAlchemy engine and health check | Settings and logging | Main, SQL retriever | Database connections |
@@ -135,7 +138,7 @@ The implemented structure is a small two-directional layer: FastAPI routes orche
 ## 6. Entry Points and Boot Sequence
 
 1. [Dockerfile](Dockerfile) or [Makefile](Makefile) starts Uvicorn against `app.main:app`.
-2. [app/main.py](app/main.py) imports settings and the database engine, creates the FastAPI app, installs CORS middleware, and includes [app/api/routes.py](app/api/routes.py).
+2. [app/main.py](app/main.py) imports settings and database engines, creates the FastAPI app, installs security/CORS/host/body/rate-limit middleware, and includes API and auth routers.
 3. [app/core/config.py](app/core/config.py) loads settings from `.env` and the process environment.
 4. [app/core/database.py](app/core/database.py) constructs the SQLAlchemy async engine.
 5. [app/core/logging.py](app/core/logging.py) replaces root logging with JSON stdout logs during lifespan startup.
@@ -162,9 +165,8 @@ Developer entry points are [app/scripts/seed_db.py](app/scripts/seed_db.py) and 
 
 ### Flow 2: Health check
 
-1. `GET /health` enters [app/api/routes.py](app/api/routes.py).
-2. [app/core/database.py](app/core/database.py) executes `SELECT 1` through the async engine.
-3. The route returns `ok`/`connected` or `degraded`/`unreachable` with the configured environment. Database failures are logged and do not raise the HTTP request.
+1. `GET /health/live` returns process liveness; `GET /health/ready` checks the application database, analytics database, and Redis limiter.
+2. The readiness response reports `ok` or `degraded`; health paths bypass the global Redis request limiter so a Redis outage does not block health reporting.
 
 ### Flow 3: Database seeding
 
@@ -207,11 +209,11 @@ sequenceDiagram
 ### `app/api`
 
 - **Purpose:** HTTP boundary, request validation, route registration, and response formatting.
-- **Key files:** [app/api/routes.py](app/api/routes.py) contains endpoints; [app/api/schemas.py](app/api/schemas.py) defines Pydantic models; [app/api/dependencies.py](app/api/dependencies.py) is a placeholder.
+- **Key files:** [app/api/routes.py](app/api/routes.py) contains health, company, audit, and query endpoints; [app/auth/routes.py](app/auth/routes.py) contains auth endpoints; [app/api/schemas.py](app/api/schemas.py) defines query types; [app/api/dependencies.py](app/api/dependencies.py) enforces principal, tenant, permission, and CSRF checks.
 - **Inputs/outputs:** JSON request bodies; Pydantic/HTTP JSON responses.
 - **Depends on:** Agent graph, core settings/database/logging, semantic cache.
 - **Depended on by:** FastAPI app and API tests.
-- **Safe extension:** Add a route in [app/api/routes.py](app/api/routes.py), add matching Pydantic types in [app/api/schemas.py](app/api/schemas.py), and add an async pytest in [app/tests/](app/tests/). Implement dependencies in [app/api/dependencies.py](app/api/dependencies.py) before relying on them.
+- **Safe extension:** Add a route in the API or auth router, add matching Pydantic types in the appropriate schema module, and add an async pytest in [app/tests/](app/tests/). Reuse the tenant and permission dependencies for protected company routes.
 
 ### `app/agent`
 
@@ -283,10 +285,11 @@ There is no SQLAlchemy ORM model layer or migration framework. The [app/scripts/
 
 ## 11. Auth, Tenancy, and Security Boundaries
 
-- **Authentication:** Not present.
-- **Authorization/roles:** Not present.
-- **Tenant or ownership checks:** Not present.
-- **CORS:** [app/main.py](app/main.py) allows all origins, methods, and headers and has credential support enabled.
+- **Authentication:** Email/password lifecycle, JWT access tokens, rotating server-side refresh sessions, and session operations are implemented in [app/auth/routes.py](app/auth/routes.py) and [app/auth/service.py](app/auth/service.py).
+- **Authorization/roles:** [app/api/dependencies.py](app/api/dependencies.py) enforces verified principals, active membership, and role permissions on protected routes.
+- **Tenant or ownership checks:** Company context and tenant-scoped application/analytics access are implemented; full production provisioning and cross-company deployment verification remain required.
+- **CORS and hosts:** Explicit `AUTH_CORS_ALLOWED_ORIGINS` and `ALLOWED_HOSTS` settings are used; wildcard origins are rejected by settings validation.
+- **Abuse controls:** Redis-backed IP, auth/account, user, company, and query limits; progressive login lockout; body-size limit; request IDs; security headers; and trusted-proxy parsing are configured in [app/core/http_middleware.py](app/core/http_middleware.py) and [app/core/rate_limit.py](app/core/rate_limit.py).
 - **Request validation:** Pydantic field constraints in [app/api/schemas.py](app/api/schemas.py).
 - **SQL validation:** [app/tools/db_retriever.py](app/tools/db_retriever.py) only permits `SELECT`/`WITH`, blocks stacked statements and forbidden DML/DDL keywords, uses a read-only transaction, and sets a statement timeout.
 - **PII:** `customer_unique_id` is masked in returned rows.
@@ -330,7 +333,7 @@ Create or configure `.env` with the required settings in the Configuration table
 docker compose up -d
 ```
 
-This starts PostgreSQL, pgAdmin, Qdrant, and the API as declared in [docker-compose.yml](docker-compose.yml).
+This starts PostgreSQL, pgAdmin, Qdrant, Redis, and the API as declared in [docker-compose.yml](docker-compose.yml).
 
 ### Database seed
 
@@ -390,7 +393,7 @@ Direct equivalents are `pytest -v`, `ruff check .`, `mypy app/`, and `pytest -v`
 | Add a database table | [app/data/olist_schema.sql](app/data/olist_schema.sql) | [app/scripts/seed_db.py](app/scripts/seed_db.py), [app/data/schema_dictionary.md](app/data/schema_dictionary.md) | [app/tests/test_ingestion.py](app/tests/test_ingestion.py) |
 | Change database seed data | [app/scripts/seed_db.py](app/scripts/seed_db.py) | [app/data/raw/](app/data/raw/) | [app/tests/test_ingestion.py](app/tests/test_ingestion.py) |
 | Change settings | [app/core/config.py](app/core/config.py) | Consumers of `settings`, local `.env` setup, Docker Compose if containerized | [app/tests/test_core.py](app/tests/test_core.py) |
-| Change auth rules | Not present | [app/main.py](app/main.py), [app/api/routes.py](app/api/routes.py), and [app/api/dependencies.py](app/api/dependencies.py) would need implementation | No dedicated auth tests |
+| Change auth rules | Implemented auth and tenant dependencies | [app/auth/routes.py](app/auth/routes.py), [app/auth/service.py](app/auth/service.py), and [app/api/dependencies.py](app/api/dependencies.py) | Auth and rate-limit tests exist; production role/tenant verification remains |
 | Change deployment | [Dockerfile](Dockerfile) or [docker-compose.yml](docker-compose.yml) | Workflow/Terraform files only after implementation | No deployment tests |
 
 ## 15. Testing and Code Conventions
@@ -440,11 +443,11 @@ GitHub Actions CI/CD and Terraform files contain only comments/placeholders. Dep
 
 ## 18. Known Gaps and Open Questions
 
-- [app/api/dependencies.py](app/api/dependencies.py), [app/schemas/api_models.py](app/schemas/api_models.py), [app/agent/prompts.py](app/agent/prompts.py), [app/tools/code_executor.py](app/tools/code_executor.py), and [app/scripts/test_sandbox.py](app/scripts/test_sandbox.py) are placeholder files and are not wired into application behavior.
+- [app/schemas/api_models.py](app/schemas/api_models.py), [app/agent/prompts.py](app/agent/prompts.py), [app/tools/code_executor.py](app/tools/code_executor.py), and [app/scripts/test_sandbox.py](app/scripts/test_sandbox.py) are placeholder files and are not wired into application behavior.
 - [app/evals/run_evals.py](app/evals/run_evals.py) is a placeholder and [app/evals/golden_dataset.json](app/evals/golden_dataset.json) has no implemented evaluation schema or runner.
-- Authentication, authorization, tenancy, and rate limiting are not present.
+- Authentication, authorization, tenant checks, and application-level rate limits are implemented; production rollout, ingress/WAF configuration, and staging evidence remain open.
 - ORM models, migrations, and queue/worker infrastructure are not present.
-- No `.env.example` exists.
+- `.env.example` contains only safe local PR-004 defaults; use [docs/configuration.md](docs/configuration.md) for the full settings inventory.
 - `GCP_PROJECT_ID` exists in the local `.env` but is not read by repository code.
 - [app/data/schema_dictionary.md](app/data/schema_dictionary.md) is a generated or previously exported file; it may become stale until [app/scripts/export_schema.py](app/scripts/export_schema.py) is run.
 - [app/tests/](app/tests/) is not present in Docker Compose/API runtime because [Dockerfile](Dockerfile) explicitly copies the application package but not tests.

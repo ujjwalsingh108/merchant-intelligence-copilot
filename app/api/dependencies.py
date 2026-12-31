@@ -13,6 +13,7 @@ from app.auth.security import decode_access_token
 from app.auth.tenant import PERMISSIONS, TenantContext
 from app.core.application_database import get_application_db
 from app.core.config import settings
+from app.core.rate_limit import enforce_rate_limits, scope_rule
 
 ACCESS_COOKIE = "mic_access"
 REFRESH_COOKIE = "mic_refresh"
@@ -160,16 +161,22 @@ async def get_authenticated_principal(
 
 
 async def get_verified_principal(
+    request: Request,
     principal: Annotated[AuthPrincipal, Depends(get_authenticated_principal)],
 ) -> AuthPrincipal:
     if principal.user.email_verified_at is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail={"code": "email_unverified"}
         )
+    await enforce_rate_limits(
+        request,
+        [scope_rule("user-general", str(principal.user.id), 120, 60)],
+    )
     return principal
 
 
 async def get_tenant_context(
+    request: Request,
     principal: Annotated[AuthPrincipal, Depends(get_verified_principal)],
     db: Annotated[AsyncSession, Depends(get_application_db)],
 ) -> TenantContext:
@@ -227,7 +234,7 @@ async def get_tenant_context(
     )
     data_source = source_result.scalar_one_or_none()
 
-    return TenantContext(
+    tenant = TenantContext(
         user_id=principal.user.id,
         company_id=company.id,
         membership_id=active_membership.id,
@@ -240,6 +247,11 @@ async def get_tenant_context(
         schema_version=data_source.schema_version if data_source else None,
         is_demo_data_source=bool(data_source and data_source.kind == "demo_olist"),
     )
+    await enforce_rate_limits(
+        request,
+        [scope_rule("company-general", str(tenant.company_id), 300, 60)],
+    )
+    return tenant
 
 
 def require_permission(permission: str):

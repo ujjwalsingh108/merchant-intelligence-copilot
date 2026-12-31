@@ -18,7 +18,6 @@ from app.api.dependencies import (
 )
 from app.auth.email import ConsoleEmailProvider, FakeEmailProvider, ResendEmailProvider
 from app.auth.models import AuthSession
-from app.auth.rate_limit import LocalRateLimiter
 from app.auth.schemas import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -41,9 +40,15 @@ from app.auth.security import decode_access_token, sha256_token
 from app.auth.service import AuthError, AuthService
 from app.core.application_database import get_application_db
 from app.core.config import settings
+from app.core.rate_limit import (
+    check_login_lockout,
+    clear_login_failures,
+    enforce_rate_limits,
+    record_login_failure,
+    scope_rule,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
-_rate_limiter = LocalRateLimiter()
 _fake_email = FakeEmailProvider()
 
 
@@ -83,10 +88,13 @@ def get_auth_service(
 
 
 def get_request_metadata(request: Request) -> tuple[str | None, str | None, str | None]:
+    client_ip = getattr(request.state, "client_ip", None)
+    if client_ip is None:
+        client_ip = request.client.host if request.client else None
     return (
-        request.client.host if request.client else None,
+        client_ip,
         request.headers.get("User-Agent"),
-        request.headers.get("X-Request-ID"),
+        getattr(request.state, "request_id", request.headers.get("X-Request-ID")),
     )
 
 
@@ -130,12 +138,17 @@ async def register(
     if settings.AUTH_REGISTRATION_ENABLED is False:
         raise HTTPException(status_code=403, detail={"code": "registration_disabled"})
     ip, agent, request_id = get_request_metadata(request)
-    key = f"register:{ip}:{payload.email.strip().lower()}"
-    if not _rate_limiter.allow(key):
-        raise HTTPException(status_code=429, detail={"code": "rate_limited"})
+    email = str(payload.email).strip().lower()
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-register-ip", ip or "unknown", 10, 900),
+            scope_rule("auth-register-account", email, 3, 3600),
+        ],
+    )
     try:
         await service.register(
-            str(payload.email),
+            email,
             payload.password,
             ip_address=ip,
             user_agent=agent,
@@ -153,6 +166,13 @@ async def verify_email(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ):
     ip, agent, request_id = get_request_metadata(request)
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-verify-ip", ip or "unknown", 20, 900),
+            scope_rule("auth-verify-token", payload.token, 5, 900),
+        ],
+    )
     try:
         await service.verify_email(
             payload.token,
@@ -172,11 +192,16 @@ async def resend_verification(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ):
     ip, agent, request_id = get_request_metadata(request)
-    key = f"resend:{ip}:{payload.email.strip().lower()}"
-    if not _rate_limiter.allow(key):
-        raise HTTPException(status_code=429, detail={"code": "rate_limited"})
+    email = str(payload.email).strip().lower()
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-resend-ip", ip or "unknown", 3, 900),
+            scope_rule("auth-resend-account", email, 3, 3600),
+        ],
+    )
     await service.resend_verification(
-        str(payload.email),
+        email,
         ip_address=ip,
         user_agent=agent,
         request_id=request_id,
@@ -192,19 +217,28 @@ async def login(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ):
     ip, agent, request_id = get_request_metadata(request)
-    key = f"login:{ip}:{payload.email.strip().lower()}"
-    if not _rate_limiter.allow(key):
-        raise HTTPException(status_code=429, detail={"code": "rate_limited"})
+    email = str(payload.email).strip().lower()
+    await check_login_lockout(request, email)
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-login-ip", ip or "unknown", 15, 900),
+            scope_rule("auth-login-account", email, 30, 3600),
+        ],
+    )
     try:
         user, session, access, refresh, ttl = await service.login(
-            str(payload.email),
+            email,
             payload.password,
             ip_address=ip,
             user_agent=agent,
             request_id=request_id,
         )
     except AuthError as exc:
+        if exc.code == "invalid_credentials":
+            await record_login_failure(request, email)
         raise_auth_error(exc)
+    await clear_login_failures(request, email)
     memberships = await service.memberships_for(user.id)
     principal = AuthPrincipal(user=user, session=session, memberships=memberships)
     csrf = csrf_cookie_token()
@@ -232,13 +266,16 @@ async def refresh(
 ):
     ip, agent, request_id = get_request_metadata(request)
     raw = request.cookies.get(REFRESH_COOKIE) or payload.refresh_token
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-refresh-ip", ip or "unknown", 60, 60),
+            scope_rule("auth-refresh-token", raw or "missing", 30, 60),
+        ],
+    )
     if not raw:
         clear_auth_cookies(response)
         raise HTTPException(status_code=401, detail="invalid_refresh")
-    key = f"refresh:{ip}"
-    if not _rate_limiter.allow(key):
-        clear_auth_cookies(response)
-        raise HTTPException(status_code=429, detail={"code": "rate_limited"})
     try:
         user, session, access, refresh_token, ttl = await service.refresh(
             raw,
@@ -273,10 +310,21 @@ async def logout(
     service: Annotated[AuthService, Depends(get_auth_service)],
     db: Annotated[AsyncSession, Depends(get_application_db)],
 ):
-    validate_csrf(request)
     ip, agent, request_id = get_request_metadata(request)
     session = None
     refresh_token = request.cookies.get(REFRESH_COOKIE)
+    authorization = request.headers.get("Authorization", "")
+    raw_access = (
+        authorization.partition(" ")[2] if authorization.lower().startswith("bearer ") else ""
+    )
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-logout-ip", ip or "unknown", 60, 60),
+            scope_rule("auth-logout-token", refresh_token or raw_access or "missing", 60, 60),
+        ],
+    )
+    validate_csrf(request)
     if refresh_token:
         await set_auth_lookup(db, True)
         result = await db.execute(
@@ -285,18 +333,11 @@ async def logout(
         await set_auth_lookup(db, False)
         session = result.scalar_one_or_none()
     if session is None:
-        authorization = request.headers.get("Authorization")
-        raw_access = None
-        if authorization:
-            scheme, _, token = authorization.partition(" ")
-            if scheme.lower() == "bearer":
-                raw_access = token
-        if raw_access is None:
-            raw_access = request.cookies.get(ACCESS_COOKIE)
-        if raw_access:
+        access_token = raw_access or request.cookies.get(ACCESS_COOKIE)
+        if access_token:
             try:
                 payload = decode_access_token(
-                    raw_access,
+                    access_token,
                     secret=settings.AUTH_JWT_SECRET,
                     issuer=settings.AUTH_JWT_ISSUER,
                     audience=settings.AUTH_JWT_AUDIENCE,
@@ -325,6 +366,12 @@ async def logout_all(
 ):
     validate_csrf(request)
     ip, agent, request_id = get_request_metadata(request)
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-logout-all-user", str(principal.user.id), 10, 60),
+        ],
+    )
     await service.logout_all(principal.user, ip_address=ip, user_agent=agent, request_id=request_id)
     clear_auth_cookies(response)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -345,6 +392,13 @@ async def switch_company(
 ):
     validate_csrf(request)
     ip, agent, request_id = get_request_metadata(request)
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-company-switch-user", str(principal.user.id), 30, 60),
+            scope_rule("auth-company-switch-target", str(payload.company_id), 20, 60),
+        ],
+    )
     try:
         _session, refresh, access, ttl = await service.switch_company(
             principal.user,
@@ -374,11 +428,16 @@ async def forgot_password(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ):
     ip, agent, request_id = get_request_metadata(request)
-    key = f"forgot:{ip}:{payload.email.strip().lower()}"
-    if not _rate_limiter.allow(key):
-        raise HTTPException(status_code=429, detail={"code": "rate_limited"})
+    email = str(payload.email).strip().lower()
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-forgot-ip", ip or "unknown", 5, 900),
+            scope_rule("auth-forgot-account", email, 3, 3600),
+        ],
+    )
     await service.forgot_password(
-        str(payload.email),
+        email,
         ip_address=ip,
         user_agent=agent,
         request_id=request_id,
@@ -393,6 +452,13 @@ async def reset_password(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ):
     ip, agent, request_id = get_request_metadata(request)
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-reset-ip", ip or "unknown", 10, 900),
+            scope_rule("auth-reset-token", payload.token, 5, 900),
+        ],
+    )
     try:
         await service.reset_password(
             payload.token,
@@ -416,6 +482,12 @@ async def change_password(
 ):
     validate_csrf(request)
     ip, agent, request_id = get_request_metadata(request)
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-change-password-user", str(principal.user.id), 5, 900),
+        ],
+    )
     try:
         _session, refresh, access, ttl = await service.change_password(
             principal.user,
@@ -467,6 +539,10 @@ async def revoke_session(
     principal: Annotated[AuthPrincipal, Depends(get_verified_principal)],
     service: Annotated[AuthService, Depends(get_auth_service)],
 ):
+    await enforce_rate_limits(
+        request,
+        [scope_rule("auth-session-revoke-target", str(session_id), 10, 900)],
+    )
     validate_csrf(request)
     ip, agent, request_id = get_request_metadata(request)
     try:
@@ -489,6 +565,13 @@ async def accept_invite(
     service: Annotated[AuthService, Depends(get_auth_service)],
 ):
     ip, agent, request_id = get_request_metadata(request)
+    await enforce_rate_limits(
+        request,
+        [
+            scope_rule("auth-invite-ip", ip or "unknown", 10, 900),
+            scope_rule("auth-invite-token", payload.token, 5, 900),
+        ],
+    )
     try:
         await service.accept_invite(
             payload.token,

@@ -1,6 +1,6 @@
 # Environment Configuration
 
-`app/core/config.py` is the application settings source of truth. Settings read `.env` and process environment variables; empty values are ignored, so an empty optional URL does not replace a configured runtime URL. Docker Compose reads `.env` for interpolation and passes an explicit subset into the API container. Add local variables directly to the ignored `.env`; do not create or commit an environment sample file. Use the hosting or CI secret store for deployed environments.
+`app/core/config.py` is the application settings source of truth. Settings read `.env` and process environment variables; empty values are ignored, so an empty optional URL does not replace a configured runtime URL. Docker Compose reads `.env` for interpolation and passes an explicit subset into the API container. The root `.env.example` contains only safe PR-004 local defaults, not a complete environment manifest. Add local variables directly to the ignored `.env`; use the hosting or CI secret store for deployed environments.
 
 ## Application settings
 
@@ -33,7 +33,14 @@
 | `AUTH_JWT_AUDIENCE` | Optional | `merchant-intelligence-copilot-api` | JWT audience claim | `app/core/config.py`, `app/auth/service.py` |
 | `AUTH_COOKIE_SECURE` | Must be `true` in staging/production | Environment-derived | Controls the Secure attribute on auth cookies | `app/core/config.py`, `app/main.py`, `app/api/dependencies.py` |
 | `AUTH_COOKIE_SAMESITE` | Optional | `lax` | SameSite attribute for auth cookies | `app/core/config.py`, `app/api/dependencies.py` |
-| `AUTH_CORS_ALLOWED_ORIGINS` | Must be explicit and non-wildcard in staging/production | Localhost origins | Browser origins allowed by CORS | `app/core/config.py`, `app/main.py` |
+| `AUTH_CORS_ALLOWED_ORIGINS` | Must contain explicit, non-local HTTPS origins in staging/production; `[]` is valid for API-only use | Localhost origins | Browser origins allowed by CORS | `app/core/config.py`, `app/main.py` |
+| `ALLOWED_HOSTS` | Must contain explicit deployment hostnames in staging/production | `localhost,127.0.0.1,testserver,test` | Host header allowlist | `app/core/config.py`, `app/main.py` |
+| `TRUSTED_PROXY_CIDRS` | Set only to actual ingress/proxy ranges when deployed behind a proxy; `/0` ranges are rejected | Empty; trusts no proxies | Trust boundary for forwarded client IP and protocol headers | `app/core/config.py`, `app/core/http_middleware.py` |
+| `MAX_REQUEST_BODY_BYTES` | Optional; must be between 1 KiB and 10 MiB | `1048576` | Maximum streamed HTTP request body | `app/core/config.py`, `app/main.py`, `app/core/http_middleware.py` |
+| `API_DOCS_ENABLED` | Must be `false` in staging/production | Application default: enabled only in local; Compose fallback: `false` | Enables `/docs`, `/redoc`, and `/openapi.json` | `app/core/config.py`, `app/main.py`, `docker-compose.yml` |
+| `RATE_LIMIT_ENABLED` | Must be `true` in staging/production | `true` | Enables distributed HTTP, auth, user, company, and query limits | `app/core/config.py`, `app/main.py`, `app/core/rate_limit.py` |
+| `RATE_LIMIT_FAIL_CLOSED` | Must be `true` in staging/production | `true` | Rejects protected requests when Redis is unavailable | `app/core/config.py`, `app/core/rate_limit.py`, `app/main.py` |
+| `RATE_LIMIT_REDIS_URL` | Required Redis endpoint; staging/production requires `rediss://` | `redis://127.0.0.1:6379/0` | Shared atomic rate-limit and login-lockout storage | `app/core/config.py`, `app/core/rate_limit.py`, `docker-compose.yml` |
 | `AUTH_ACTION_BASE_URL` | Must use HTTPS in staging/production | `http://localhost:8000/auth/action` | Base URL embedded in email action links | `app/core/config.py`, `app/main.py`, `app/auth/routes.py` |
 | `EMAIL_PROVIDER` | Must be `resend` in staging/production | `console` | Selects email delivery adapter | `app/core/config.py`, `app/main.py`, `app/auth/routes.py` |
 | `EMAIL_FROM` | Must be a verified sender in staging/production | `no-reply@example.local` | From address for auth emails | `app/core/config.py`, `app/auth/routes.py` |
@@ -48,6 +55,8 @@
 | `TENANT_QUERY_MAX_ROWS` | Optional; must be positive | `500` | Maximum rows returned by tenant query execution | `app/core/config.py`, `app/tools/db_retriever.py` |
 
 Positive constraints exist for numeric settings, but upper bounds for pool size, token lifetimes, cache lifetime, query timeout, and row count are not defined in code. Product/operations must select and validate these caps before production sizing; this document does not invent launch or load targets.
+
+The Redis limiter uses atomic sliding windows and HMAC-derived identifiers. Login lockout begins after five invalid credentials, then increases to five and fifteen minutes after ten and twenty failures within the one-hour failure window. These are current code defaults, not customer-configurable settings. Readiness reports Redis as a dependency; health endpoints bypass the global request limiter so they remain usable during backend outages.
 
 ## Local Docker service settings
 

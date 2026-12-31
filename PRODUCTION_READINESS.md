@@ -165,7 +165,7 @@ The spike must run before customer UAT or production provider freeze.
 |---|---:|---|
 | Verified in Code | 34 | Core API, graph, read-only SQL, PII masking, cache, charting, Docker, seed data, tests, and JSON logging. |
 | Contradicted by Code | 1 | README claims Docker Compose starts PostgreSQL, pgAdmin, Qdrant, and API; this is true, but README also describes `make seed` as available in one deployment context while `Makefile:1-17` has no seed target. |
-| Not Found in Code / Partial | 9 | Real auth, authorization, tenancy, rate limiting, frontend, migrations, queues, working CI/CD/IaC, evaluation runner, and `.env.example`. |
+| Not Found in Code / Partial | 8 | Production-grade external integrations/operations, frontend, migrations, queues, working CI/CD/IaC, and evaluation runner; in-code auth, tenant checks, Redis rate limits, and a minimal PR-004 `.env.example` are present but still require staging/deployment verification. |
 
 ### Step 1: README claims and code verification
 
@@ -176,7 +176,7 @@ The spike must run before customer UAT or production provider freeze.
 | Optional chart in E2B sandbox | Verified | `app/tools/chart_generator.py:101-114` |
 | Successful query results cached in Qdrant through FastEmbed | Verified | `app/tools/semantic_cache.py:18-123` |
 | API is for developers/BI users and no browser UI exists | Verified | No frontend source found; README and `app/api/routes.py:15-26` |
-| Authentication, authorization, tenancy, rate limiting, queue/workers are not implemented | Verified | `app/api/dependencies.py:1`, `app/api/routes.py:15-63`, no queue/worker imports |
+| Authentication, authorization, tenant checks, and application rate limiting exist; queue/workers do not | Verified in part | `app/auth/routes.py`, `app/api/dependencies.py`, `app/core/rate_limit.py`, `app/core/http_middleware.py`; no queue/worker imports |
 | LangGraph `StateGraph` workflow | Verified | `app/agent/graph.py:15-38` |
 | Groq through `ChatGroq` | Verified | `app/core/llm.py:9-24` |
 | PostgreSQL and async/sync SQLAlchemy access | Verified | `app/core/database.py:12-35`, `app/core/config.py:28-46` |
@@ -189,11 +189,11 @@ The spike must run before customer UAT or production provider freeze.
 | SQL limits to 500 returned rows and 501 fetched | Verified | `app/tools/db_retriever.py:68-93` |
 | SQL self-healing retries | Verified | `app/agent/nodes.py:27-63,65-79` |
 | PII masking for `customer_unique_id` | Verified | `app/tools/db_retriever.py:56-66` |
-| CORS allows all origins, credentials, methods, and headers | Verified | `app/main.py:32-37` |
+| CORS uses configured origins and explicit methods/headers; wildcard origins are rejected | Verified | `app/core/config.py`, `app/main.py` |
 | Standard FastAPI 422 validation and fixed 500 detail | Verified | `app/api/schemas.py:12-29`, `app/api/routes.py:49-57` |
 | JSON stdout logs | Verified | `app/core/logging.py:8-28` |
 | No secret-redaction function | Verified | `app/core/logging.py:8-16` |
-| `.env.example` is absent | Verified | Not found; repository root has `.env` and `.gitignore:20-24` |
+| `.env.example` contains safe PR-004 local defaults only | Verified | `.env.example`, `docs/configuration.md` |
 | `GCP_PROJECT_ID` is not read by code | Verified legacy local variable | Search found no application reference outside `.env`; it is not an AWS deployment target |
 | Schema dictionary may be stale | Verified | `SCHEMA_DICT_PATH` loads committed file; `app/tools/sql_generator.py:7-33` |
 | Docker image excludes tests | Verified | `Dockerfile:12,19-21` copies `app/` but README claim is about repository testing; runtime does include `app/tests` because `COPY app ./app` copies it |
@@ -235,7 +235,7 @@ The spike must run before customer UAT or production provider freeze.
 | PR-001 | P0 | Security | Verify credential exposure; keep local `.env` risk decision deferred; use fresh staging/prod secrets and secret management | Internal Staging | M | DevOps |
 | PR-002 | P0 | Auth | Implement authentication after company/user data foundation; support enterprise API keys/OIDC SSO as decided | Customer UAT | L | Backend |
 | PR-003 | P0 | Authorization/Tenancy | Partially implemented: tenant context, permissions, company switch, data sources, cache filters, RLS migration, and tenant role SQL boundaries; full two-company provisioning remains required | Customer UAT | L | Backend |
-| PR-004 | P0 | Security | Add application abuse controls plus AWS WAF and ALB controls | Production | M | Backend |
+| PR-004 | P0 | Security | Validate application abuse controls in staging and provision AWS WAF/ALB controls | Production | M | Backend |
 | PR-005 | P0 | AI/Integrations | Bound Bedrock/Groq provider calls, E2B/chart processing, and Qdrant/cache separately | Internal Staging | L | AI |
 | PR-006 | P0 | Data | Alembic migrations, RDS backups/PITR, restore drill, expand/contract migrations, and migration ECS task | Internal Staging | L | Backend |
 | PR-007 | P0 | Configuration | Define provider and AWS environment contract with provider-neutral validation | Internal Staging | M | DevOps |
@@ -285,7 +285,7 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-002 Implement authentication and account lifecycle
 - Priority and Gate: P0; Customer UAT
-- Implementation status: Implemented in repository as a minimum PR-002 slice. PR-003 tenant isolation and PR-004 production distributed rate limiting remain required.
+- Implementation status: Implemented in repository as a minimum PR-002 slice. PR-003 two-company deployment verification and PR-004 staging/deployment verification remain required.
 - Current state: `/api/v1/query` is protected by a verified active principal and the auth router provides registration, verification, login, refresh, logout, password, and session operations. The implementation also adds the minimum company/user/membership/role and auth migration foundation.
 - Evidence: `app/auth/routes.py`, `app/auth/service.py`, `app/auth/models.py`, `app/api/dependencies.py`, `app/api/routes.py`, `alembic/versions/20261230_0001_auth_prerequisites.py`, `app/tests/test_auth.py`
 - Gap: No identity principal or protected route exists.
@@ -324,20 +324,21 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-004 Secure CORS, headers, and abuse controls
 - Priority and Gate: P0; Production
-- Current state: CORS allows every origin, method, and header with credentials enabled. No rate limiter or brute-force protection exists.
-- Evidence: `app/main.py:32-37`, `app/api/dependencies.py:1`
-- Gap: Public API lacks browser and abuse hardening.
+- Current state: Application code now enforces configured CORS/hosts, request-body limits, security headers, trusted-proxy client IP parsing, Redis-backed global/auth/user/company/query rate limits, and progressive login lockout. These changes have targeted regression coverage; real Redis, staging proxy settings, and deployment-side AWS controls remain to be verified.
+- Evidence: `app/core/config.py`, `app/core/http_middleware.py`, `app/core/rate_limit.py`, `app/main.py`, `app/auth/routes.py`, `app/api/dependencies.py`, `app/api/routes.py`, `docker-compose.yml`, `app/tests/test_rate_limit.py`
+- Gap: Staging must validate real Redis failure behavior, trusted ingress CIDRs, approved browser origins, deployed hostnames, and load policy. AWS WAF/ALB configuration is not present in the repository.
 - Step by step tasks to complete it:
-  1. Replace wildcard CORS with explicit environments/domains.
-  2. Add security headers through middleware.
-  3. Add per-IP and per-user/per-company rate limits and quota headers.
-  4. Add brute-force protections for authentication.
-  5. Define trusted proxy and body size policy.
-- Files or folders to create or change: `app/main.py`, middleware/dependencies, configuration, tests.
-- Acceptance criteria: Unknown origins are denied; security headers appear; limits return 429; brute-force attempts trigger lockout/rate limit; oversize bodies are rejected.
-- Verification method: HTTP negative tests for CORS, headers, repeated requests, and oversized payloads.
+  1. Run targeted tests and verify Redis Lua behavior against the staging Redis service.
+  2. Set `RATE_LIMIT_REDIS_URL` to the approved TLS endpoint and test Redis outage behavior remains fail-closed.
+  3. Configure exact `ALLOWED_HOSTS`, approved HTTPS `AUTH_CORS_ALLOWED_ORIGINS`, and only verified `TRUSTED_PROXY_CIDRS`.
+  4. Select company/user/query limits with product and operations using expected use cases and load evidence; current code limits are initial defaults.
+  5. Configure AWS WAF and ALB protections in the deployment account and verify forwarded headers, TLS termination, and health checks.
+  6. Re-run staging abuse, oversized-body, host/CORS, lockout, and Redis-failure tests.
+- Files or folders to create or change: Application files are implemented; staging environment configuration and AWS infrastructure are still required.
+- Acceptance criteria: Unknown origins/hosts are denied; headers and request IDs are present; configured limits return generic 429 with retry metadata; lockout activates at tested thresholds; oversized bodies are rejected; Redis outage fails closed without blocking health reporting; trusted proxy tests pass.
+- Verification method: Run `pytest app/tests/test_rate_limit.py app/tests/test_auth.py app/tests/test_api.py`; run a staging HTTP test matrix against approved Redis/proxy/WAF configuration; retain deployment evidence for AWS WAF/ALB.
 - Depends on: PR-002
-- Blocks real customers: Yes — an unauthenticated public query endpoint is readily abused.
+- Blocks real customers: Yes — staging and deployment controls must be verified before exposing authenticated company data publicly.
 
 ### PR-005 Bound external AI and integration calls
 - Priority and Gate: P0; Internal Staging
@@ -378,8 +379,8 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-007 Separate environments and document configuration
 - Priority and Gate: P0; Staging
-- Current state: Settings support `.env` and environment variables, but `.env.example` is absent. Qdrant defaults to localhost, Compose sets Docker credentials and database URLs, and no staging/prod config profile exists.
-- Evidence: `app/core/config.py:7-24`, `app/core/config.py:48-52`, `.env.example` not found
+- Current state: Settings support `.env` and environment variables. `.env.example` contains only safe PR-004 local defaults, not the complete runtime/admin database or staging configuration contract. Compose defaults API docs off and startup rejects docs enabled in staging/production.
+- Evidence: `app/core/config.py`, `app/main.py`, `docker-compose.yml`, `.env.example`, `docs/configuration.md`
 - Gap: A clean environment cannot be provisioned without discovery and the same data/config assumptions can leak across environments.
 - Step by step tasks to complete it:
   1. Document required setting names and defaults; add local values directly to the ignored `.env` and use the deployment secret store outside local development.
@@ -473,9 +474,9 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-012 Add role, tenancy, security, and negative test coverage
 - Priority and Gate: P1; Internal Staging
-- Current state: 39 tests cover endpoints, SQL/PII, cache, chart, agent retries, and ingestion. They are mostly mocks and do not cover roles, cross-company isolation, auth, CORS, or live provider failures.
-- Evidence: `app/tests/test_api.py:1-92`, `app/tests/test_agent.py:1-103`, `app/tests/test_sql_tools.py:1-103`
-- Gap: Critical security and tenancy behavior has no test coverage.
+- Current state: 142 tests pass locally and cover endpoints, auth, role permissions, tenant SQL boundaries, rate limits, SQL/PII, cache, chart, agent retries, ingestion, and disposable real-Redis enforcement/lockout behavior. Most API/integration coverage remains mocked or local SQLite and does not prove deployment-level two-company isolation or live provider behavior.
+- Evidence: `app/tests/test_api.py`, `app/tests/test_auth.py`, `app/tests/test_rate_limit.py`, `app/tests/test_tenant_isolation.py`, `app/tests/test_pr3_postgres_integration.py`, `app/tests/test_agent.py`, `app/tests/test_sql_tools.py`
+- Gap: Staging needs real-PostgreSQL role/tenant tests, provider-failure checks, and operational smoke tests before the security claims can be accepted for launch.
 - Step by step tasks to complete it:
   1. Add role matrix tests for all roles.
   2. Add two-company positive/negative isolation tests.
@@ -627,8 +628,8 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-021 Complete setup and operational documentation
 - Priority and Gate: P1; Staging
-- Current state: README and configuration/auth/tenant docs exist. There is intentionally no `.env.example`; seed Make target, complete CI/CD, API documentation, and operator/onboarding runbooks remain incomplete or absent.
-- Evidence: `Makefile:1-17` has no seed target; `.env.example` is intentionally absent; configuration docs are in `docs/configuration.md`.
+- Current state: README and configuration/auth/tenant docs exist. `.env.example` covers only PR-004 local defaults; seed Make target, complete CI/CD, operator/onboarding runbooks, and deployment-specific API documentation remain incomplete or absent.
+- Evidence: `Makefile:1-17` has no seed target; `.env.example` contains only PR-004 settings; configuration docs are in `docs/configuration.md`.
 - Gap: A clean operator cannot provision, document, diagnose, or onboard reliably.
 - Step by step tasks to complete it:
   1. Generate API OpenAPI documentation and add auth/error examples.
