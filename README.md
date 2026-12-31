@@ -4,7 +4,7 @@ Merchant Intelligence Copilot is a FastAPI application that turns natural-langua
 
 ## Authentication setup
 
-Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Copy `.env.example` to `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, configure `APPLICATION_ADMIN_DATABASE_URL` for the local application database, then apply migrations with `alembic upgrade head` and start with `make run`. For real delivery, merge `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` into the existing `.env`; `EMAIL_FROM` must use a verified Resend sending domain. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, Resend configuration, and known limitations.
+Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Add the required local settings directly to the ignored `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, configure `APPLICATION_ADMIN_DATABASE_URL` for the local application database, then apply migrations with `alembic upgrade head` and start with `make run`. For real delivery, merge `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` into the existing `.env`; `EMAIL_FROM` must use a verified Resend sending domain. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, Resend configuration, and known limitations.
 
 PR-003 tenant isolation architecture, including active-company selection, data sources, SQL role/search-path behavior, RLS migration, and semantic-cache scoping, is documented in [docs/tenant-isolation.md](docs/tenant-isolation.md).
 
@@ -296,7 +296,7 @@ There is no SQLAlchemy ORM model layer or migration framework. The [app/scripts/
 
 ## 12. Configuration
 
-The complete variable inventory, defaults, required environments, and consumers are in [docs/configuration.md](docs/configuration.md). `.env.example` is present and contains safe local defaults or empty placeholders; it is not a source of real credentials. Configure separate application and analytics runtime URLs and roles; no shared fallback URL is required. Docker Compose also requires local PostgreSQL and pgAdmin values from `.env`. `.env` is ignored by Git.
+The complete variable inventory, defaults, required environments, and consumers are in [docs/configuration.md](docs/configuration.md). Add local settings directly to the ignored `.env`; do not commit an environment sample file. Configure separate application and analytics runtime URLs and roles; no shared fallback URL is required. Docker Compose also requires local PostgreSQL and pgAdmin values from `.env`.
 
 ## 13. Local Setup and Run
 

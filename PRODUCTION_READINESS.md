@@ -277,7 +277,7 @@ The spike must run before customer UAT or production provider freeze.
   4. Configure AWS Secrets Manager for remaining database, E2B, Qdrant, email, and Groq secrets.
   5. Use ECS IAM/task roles for Bedrock where applicable; do not add an AWS access key to `.env`.
   6. Replace Compose literals with environment variables and add secret scanning to CI.
-- Files or folders to create or change: `.env.example`, `.gitignore`, `docker-compose.yml`, CI workflow, Secrets Manager configuration, ECS task roles.
+- Files or folders to create or change: `.gitignore`, `docker-compose.yml`, CI workflow, Secrets Manager configuration, ECS task roles. Keep local values in the ignored `.env`; do not commit a sample env file.
 - Acceptance criteria: `.env` exposure status is documented; no secret is tracked; fresh staging/prod secrets are distinct; secret scan passes; Bedrock uses IAM; remaining Bedrock-ready provider keys are in Secrets Manager.
 - Verification method: Repository/history secret scan, masked variable inventory, ECS task IAM test, and clean staging startup with injected secrets.
 - Depends on: None
@@ -382,11 +382,11 @@ The spike must run before customer UAT or production provider freeze.
 - Evidence: `app/core/config.py:7-24`, `app/core/config.py:48-52`, `.env.example` not found
 - Gap: A clean environment cannot be provisioned without discovery and the same data/config assumptions can leak across environments.
 - Step by step tasks to complete it:
-  1. Add `.env.example` with every required setting and safe placeholders.
+  1. Document required setting names and defaults; add local values directly to the ignored `.env` and use the deployment secret store outside local development.
   2. Reject unsafe local defaults in staging/prod.
   3. Define separate database, cache, storage, provider account, and key policy per environment.
   4. Remove hardcoded Compose credentials and local-only URL defaults.
-- Files or folders to create or change: `.env.example`, `.gitignore`, `app/core/config.py`, `docker-compose.yml`, deployment config.
+- Files or folders to create or change: `.gitignore`, `app/core/config.py`, `docker-compose.yml`, deployment config, and the ignored local `.env`.
 - Acceptance criteria: Clean staging boots with only documented variables; local/prod databases are visibly separated; required secrets fail startup if absent.
 - Verification method: Build a clean container and start it with staged environment variables.
 - Depends on: PR-001
@@ -627,8 +627,8 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-021 Complete setup and operational documentation
 - Priority and Gate: P1; Staging
-- Current state: README is detailed, but `.env.example`, seed Make target, CI/CD, API documentation, architecture/ops/onboarding docs are incomplete or absent.
-- Evidence: README claims `make seed` but no target; `Makefile:1-17`, no `.env.example`, no `docs/` folder
+- Current state: README and configuration/auth/tenant docs exist. There is intentionally no `.env.example`; seed Make target, complete CI/CD, API documentation, and operator/onboarding runbooks remain incomplete or absent.
+- Evidence: `Makefile:1-17` has no seed target; `.env.example` is intentionally absent; configuration docs are in `docs/configuration.md`.
 - Gap: A clean operator cannot provision, document, diagnose, or onboard reliably.
 - Step by step tasks to complete it:
   1. Generate API OpenAPI documentation and add auth/error examples.
@@ -866,7 +866,7 @@ The spike must run before customer UAT or production provider freeze.
 
 ## 12. Internal Staging Gate Checklist
 
-- [ ] A clean environment with only `.env.example` variables is provisioned.
+- [ ] A clean environment is provisioned using the documented variable names, local `.env`, and deployment secret store.
 - [ ] `.env` exposure is verified, no provider/database credential is tracked, and secret scanning passes.
 - [ ] Docker build completes and image runs as non-root.
 - [ ] PostgreSQL migration runs successfully on a disposable database.

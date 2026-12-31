@@ -1,6 +1,6 @@
 # Environment Configuration
 
-`app/core/config.py` is the application settings source of truth. Settings read `.env` and process environment variables; empty values are ignored, so an empty optional URL does not replace a configured runtime URL. Docker Compose reads `.env` for interpolation and passes an explicit subset into the API container. Do not copy real credentials into `.env.example`.
+`app/core/config.py` is the application settings source of truth. Settings read `.env` and process environment variables; empty values are ignored, so an empty optional URL does not replace a configured runtime URL. Docker Compose reads `.env` for interpolation and passes an explicit subset into the API container. Add local variables directly to the ignored `.env`; do not create or commit an environment sample file. Use the hosting or CI secret store for deployed environments.
 
 ## Application settings
 
@@ -65,5 +65,5 @@ These are consumed by Docker Compose and are not application settings. Compose r
 
 - `GCP_PROJECT_ID` was present in the existing local `.env` during this configuration review, but no application, Compose, script, test, or workflow consumer was found. It is not required by this repository's current code.
 - No `USESEND_*` variable is referenced by the repository. Email delivery is configured through `EMAIL_PROVIDER` and the Resend settings above.
-- `.env.example` contains the complete settings and local Compose key set. Empty database/admin URL values are intentional placeholders. Fill the local Compose passwords before starting the Compose stack.
+- Add needed local keys directly to `.env` and preserve existing entries. Empty optional values are ignored; Compose requires non-empty local PostgreSQL and pgAdmin credentials before the stack starts.
 - GitHub workflows do not consume the local `.env` file. Configure deployment secrets in the hosting/CI secret store rather than committing them.

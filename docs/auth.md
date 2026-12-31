@@ -10,7 +10,7 @@ Company tenant isolation is implemented in the authenticated query and data-sour
 
 ## Local setup
 
-1. Copy `.env.example` to `.env`, fill the required local service credentials, and configure local PostgreSQL values. Do not replace an existing `.env` wholesale; merge needed keys while preserving existing values.
+1. Add required local service variables directly to `.env`. Do not replace an existing `.env` wholesale; merge missing keys while preserving existing values.
 2. Set `APP_ENV=local`, `EMAIL_PROVIDER=console`, and a local action URL.
 3. Run `alembic upgrade head`.
 4. Start the API with `make run`.
