@@ -1,6 +1,7 @@
 import ipaddress
 import re
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
@@ -16,10 +17,16 @@ class Settings(BaseSettings):
 
     APPLICATION_DATABASE_URL: str | None = None
     APPLICATION_ADMIN_DATABASE_URL: str | None = None
+    APPLICATION_RESTORE_DATABASE_URL: str | None = None
     APPLICATION_RUNTIME_DATABASE_URL: str | None = None
     ANALYTICS_DATABASE_URL: str | None = None
     ANALYTICS_DATABASE_ADMIN_URL: str | None = None
+    ANALYTICS_RESTORE_DATABASE_URL: str | None = None
     ANALYTICS_RUNTIME_DATABASE_ROLE: str | None = None
+    MIGRATION_TIMEOUT_SECONDS: int = Field(default=600, gt=0, le=3600)
+    SEED_PROFILE: str = "disabled"
+    ALLOW_DESTRUCTIVE_SEED_RESET: bool = False
+    BACKUP_DIR: Path = Path.home() / ".merchant-intelligence-copilot" / "backups"
     GROQ_API_KEY: SecretStr | None = None
     GROQ_MODEL: str = "openai/gpt-oss-20b"
     LLM_PROVIDER: str = "groq"
@@ -190,6 +197,14 @@ class Settings(BaseSettings):
         normalized = value.strip().lower()
         if normalized not in {"e2b", "disabled"}:
             raise ValueError("CHART_GENERATION_MODE must be 'e2b' or 'disabled'")
+        return normalized
+
+    @field_validator("SEED_PROFILE")
+    @classmethod
+    def validate_seed_profile(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in {"disabled", "demo", "test"}:
+            raise ValueError("SEED_PROFILE must be 'disabled', 'demo', or 'test'")
         return normalized
 
     @field_validator("GROQ_MODEL", "BEDROCK_MODEL_ID")

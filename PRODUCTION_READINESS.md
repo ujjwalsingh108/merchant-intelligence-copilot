@@ -128,20 +128,20 @@ This work is deferred until after local testing and is not a PR-005 local accept
 
 | Item | Count | Evidence |
 |---|---:|---|
-| Repository files excluding `.venv`, caches, `.git`, build, dist, coverage, node_modules | 67 | Root and `app/` inventory |
-| Python source files under `app/` | 60 | `app/**/*.py` |
+| Repository files excluding `.venv`, caches, `.git`, build, dist, coverage, node_modules | 105 | Tracked and non-ignored files at this audit snapshot |
+| Python files under `app/` including tests | 65 | `app/**/*.py` |
 | API routes | 16 | `app/api/routes.py`, `app/auth/routes.py` |
 | API controllers/router modules | 2 | `app/api/routes.py`, `app/auth/routes.py` |
 | Backend services/tools | 5 implemented tools | `app/tools/semantic_cache.py`, `app/tools/sql_generator.py`, `app/tools/db_retriever.py`, `app/tools/chart_generator.py`, plus `app/core/llm.py` |
 | Agent/workflow modules | 1 compiled LangGraph workflow with 4 nodes | `app/agent/graph.py:15-38` |
 | Agent nodes | 4 | `generate_sql`, `execute_sql`, `generate_chart`, `synthesize` in `app/agent/graph.py:20-23` |
 | Olist analytics tables | 8 | `app/data/olist_schema.sql:3-67` |
-| Minimum application/auth/usage tables | 8 | `app/auth/models.py`; companies, users, memberships, auth_sessions, auth_action_tokens, audit_events, email_deliveries, ai_usage_ledger |
+| Application/auth/usage tables (excluding Alembic metadata) | 9 | `app/auth/models.py` and Alembic; companies, users, memberships, auth_sessions, auth_action_tokens, audit_events, email_deliveries, company_data_sources, ai_usage_ledger |
 | Database migrations | 3 Alembic migrations; Olist DDL remains separate | `alembic/versions/`, `app/scripts/seed_db.py:41-49` |
 | Queues/workers/scheduled jobs | 0 | No queue, Celery, RQ, APScheduler, cron, or worker implementation found in `app/` |
 | Frontend pages/components | 0 | No frontend package or UI source found |
-| Test files | 16 | `app/tests/test_*.py` |
-| Automated tests | 169 passing | Direct `pytest -q` verification after PR-005 changes |
+| Test files | 19 | `app/tests/test_*.py` |
+| Automated tests | 194 passing | Direct `pytest -q` on the current PR-006 worktree |
 | Config files | 7 core/config/deploy manifests | `pyproject.toml`, `Makefile`, `Dockerfile`, `docker-compose.yml`, 4 Terraform files |
 | CI/CD workflow files | 2 placeholder workflows | `.github/workflows/ci.yml:1`, `.github/workflows/deploy.yml:1` |
 | Terraform files | 4 placeholders | `app/infra/*.tf` |
@@ -161,11 +161,11 @@ This work is deferred until after local testing and is not a PR-005 local accept
 
 ### README claim summary
 
-| Classification | Count | Basis |
+| Classification | Count / status | Basis |
 |---|---:|---|
-| Verified in Code | 34 | Core API, graph, read-only SQL, PII masking, cache, charting, Docker, seed data, tests, and JSON logging. |
-| Contradicted by Code | 1 | README claims Docker Compose starts PostgreSQL, pgAdmin, Qdrant, and API; this is true, but README also describes `make seed` as available in one deployment context while `Makefile:1-17` has no seed target. |
-| Not Found in Code / Partial | 8 | Production-grade external operations, frontend, queues, working CI/CD/IaC, and evaluation runner; provider adapters and an AI usage ledger are implemented but still require staging/deployment verification. |
+| Verified in Code | 34 in the earlier full README review; PR-006 operational claims are verified separately below | Core API, graph, read-only SQL, PII masking, cache, charting, Docker, seed data, tests, and JSON logging. |
+| Contradicted by Code | The earlier `make seed` discrepancy is corrected; the Makefile now provides `seed-schema` and `seed-data` | The current README describes the two implemented guarded targets. |
+| Not Found in Code / Partial | 8 in the earlier full README review | Production-grade external operations, frontend, queues, working CI/CD/IaC, and evaluation runner; provider adapters and the usage ledger still require staging/deployment verification. |
 
 ### Step 1: README claims and code verification
 
@@ -181,7 +181,7 @@ This work is deferred until after local testing and is not a PR-005 local accept
 | Provider-neutral Groq and Bedrock adapters | Groq active locally; Bedrock adapter disabled by default and setup deferred | `app/core/llm.py`, `app/core/config.py`, `app/tests/test_llm.py` |
 | PostgreSQL and async/sync SQLAlchemy access | Verified | `app/core/database.py:12-35`, `app/core/config.py:28-46` |
 | Docker multi-stage and Compose | Verified | `Dockerfile:1-35`, `docker-compose.yml:1-58` |
-| Ruff and mypy configuration | Verified | `pyproject.toml:48-56`; direct Ruff/mypy passed |
+| Ruff and mypy configuration | Verified | `pyproject.toml:48-56`; PR-006 modules pass targeted Ruff/mypy; full-app lint/typecheck still reports unrelated existing issues |
 | CI/CD workflows are placeholders | Verified | `.github/workflows/ci.yml:1`, `.github/workflows/deploy.yml:1` |
 | Terraform is placeholders | Verified | `app/infra/main.tf:1`, `backend.tf:1`, `variables.tf:1`, `outputs.tf:1` |
 | `/health` reports database and environment | Verified | `app/api/routes.py:15-22`, `app/core/database.py:27-35` |
@@ -197,11 +197,11 @@ This work is deferred until after local testing and is not a PR-005 local accept
 | `GCP_PROJECT_ID` is not read by code | Verified legacy local variable | Search found no application reference outside `.env`; it is not an AWS deployment target |
 | Schema dictionary may be stale | Verified | `SCHEMA_DICT_PATH` loads committed file; `app/tools/sql_generator.py:7-33` |
 | Docker image excludes tests | Verified | `Dockerfile:12,19-21` copies `app/` but README claim is about repository testing; runtime does include `app/tests` because `COPY app ./app` copies it |
-| `make seed` available | Contradicted | `Makefile:1-17` has `up/down/test/lint/typecheck/check/run`, no `seed` target |
+| Guarded local seed commands are available | Verified | `Makefile` provides `seed-schema`/`seed-data`; `app/scripts/seed_db.py` requires explicit profile and mode |
 | Docker Compose local seed occurs automatically | Not Found | Compose has no seed service or command; `docker-compose.yml:1-58` |
 | Deployment is Docker-based and AWS is a target | Docker verified; AWS target proposed | Docker works locally; AWS ECS/ECR/RDS/Bedrock architecture is documented here but not implemented; workflow and Terraform files are placeholders |
 | Evaluation runner exists | Not Found | `app/evals/run_evals.py:1` is a comment only; golden JSON has no implementation schema |
-| ORM entities and migration framework exist | Not Found | README says they do not; `app/data/olist_schema.sql:1-67`, no SQLAlchemy models |
+| ORM entities and migration framework exist | Verified | `app/auth/models.py`, `alembic/env.py`, and `alembic/versions/` |
 | Browser UI exists | Not Found | README says it does not; no frontend files found |
 
 ## 8. Verified Done
@@ -221,12 +221,15 @@ This work is deferred until after local testing and is not a PR-005 local accept
 - [x] E2B chart execution in an external sandbox: `app/tools/chart_generator.py:66-114`
 - [x] JSON stdout logging: `app/core/logging.py:8-28`
 - [x] PostgreSQL schema, primary keys, foreign keys, and analytical indexes: `app/data/olist_schema.sql:3-67`
-- [x] Idempotent DDL and seed skip behavior: `app/scripts/seed_db.py:41-49,70-112`
+- [x] Idempotent Olist DDL with separate, guarded schema/data seed modes: `app/scripts/seed_db.py`, `app/data/olist_schema.sql`
+- [x] Advisory-lock and timeout-bounded application migration runner with rollout blocking: `app/scripts/migrate.py`, `app/scripts/deploy_local.py`
+- [x] Snapshot-consistent logical backup and verified restore into a distinct empty target: `app/scripts/database_backup.py`, `docs/database-operations.md`
+- [x] Disposable PostgreSQL migration/backup/restore drill with RLS, grants, and marker checks: `app/tests/test_pr006_database_drill.py`
 - [x] Docker image runs as non-root `appuser`: `Dockerfile:15-33`
 - [x] Docker Compose local dependencies: `docker-compose.yml:1-58`
-- [x] 39 passing unit/integration-style tests: direct `pytest -q`
-- [x] Ruff passes for `app/`: direct Ruff verification
-- [x] mypy passes for 36 source files: direct mypy verification
+- [x] 194 passing unit/integration-style tests: direct `pytest -q`
+- [x] Ruff check and formatting pass for all PR-006 changed Python files; full `ruff check app` still reports 3 existing `SIM117` findings in `app/tests/test_llm.py`
+- [x] mypy passes for all 5 changed production modules; full `mypy app/` still reports 14 existing diagnostics in `app/tests/test_core.py`
 
 ## 9. Gap Register Summary
 
@@ -237,7 +240,7 @@ This work is deferred until after local testing and is not a PR-005 local accept
 | PR-003 | P0 | Authorization/Tenancy | Partially implemented: tenant context, permissions, company switch, data sources, cache filters, RLS migration, and tenant role SQL boundaries; full two-company provisioning remains required | Customer UAT | L | Backend |
 | PR-004 | P0 | Security | Validate application abuse controls in staging and provision AWS WAF/ALB controls | Production | M | Backend |
 | PR-005 | P0 | AI/Integrations | Bound Bedrock/Groq provider calls, E2B/chart processing, and Qdrant/cache separately | Internal Staging | L | AI |
-| PR-006 | P0 | Data | Alembic migrations, RDS backups/PITR, restore drill, expand/contract migrations, and migration ECS task | Internal Staging | L | Backend |
+| PR-006 | P0 | Data | Local migration/backup/restore/seed controls verified; RDS backups/PITR, expand/contract rollout, and migration ECS task remain | Internal Staging | L | Backend |
 | PR-007 | P0 | Configuration | Define provider and AWS environment contract with provider-neutral validation | Internal Staging | M | DevOps |
 | PR-008 | P0 | DevOps | ECR/ECS/ALB, AWS OIDC, image scanning, Terraform remote state, migration task, smoke tests, rollback | Internal Staging | L | DevOps |
 | PR-009 | P0 | Observability | CloudWatch and correlation metrics for Bedrock, ECS, RDS, cache, and runbook alarms | Customer UAT | L | DevOps |
@@ -353,7 +356,7 @@ This work is deferred until after local testing and is not a PR-005 local accept
   1. Only after local testing, decide whether to provision AWS account/IAM, model access, region, quotas, and billing.
   2. If Bedrock is approved, configure it explicitly and evaluate the provider using synthetic data; keep fallback disabled until setup and approval are complete.
 - **3. Staging/production deployment tasks**
-  1. Verify isolated Redis/PostgreSQL services, runtime-role grants and ledger RLS, secret injection, provider approval, and fault behavior in staging.
+  1. Verify isolated Redis/PostgreSQL services, runtime-role grants and ledger RLS, secret injection, provider approval, and fault behavior in staging. Local Compose Redis has persistence disabled; rate-limit/quota counters reset on restart, and no usage-ledger-to-Redis reconstruction exists yet.
   2. Approve model/provider, data handling, quotas, pricing, budgets, and quality criteria before using real-company data.
 - **4. Deterministic-chart and circuit-breaker follow-ups**
   1. Deterministic chart-spec generation is not implemented; evaluate it separately from local provider acceptance.
@@ -366,20 +369,27 @@ This work is deferred until after local testing and is not a PR-005 local accept
 
 ### PR-006 Add migrations, backup, and restore
 - Priority and Gate: P0; Internal Staging
-- Current state: Alembic versions application-database changes and includes downgrade functions; Olist analytics DDL remains in the seed script. No backup/restore or production seed policy is verified.
-- Evidence: `alembic/versions/20261230_0001_auth_prerequisites.py`, `alembic/versions/20261231_0002_tenant_isolation.py`, `alembic/versions/20261231_0003_ai_usage_ledger.py`, `app/data/olist_schema.sql:1-67`, `app/scripts/seed_db.py:41-49,79-112`
-- Gap: Validate migration upgrade/downgrade behavior and provide tested backup, restore, and production seed controls.
-- Step by step tasks to complete it:
-  1. Run all existing application migrations upgrade/downgrade/upgrade on a disposable PostgreSQL database.
-  2. Decide whether analytics Olist DDL must move to versioned migrations; retain clear separation from CSV seed loading.
-  3. Use expand-and-contract migrations for production schema changes.
-  4. Run migrations as a controlled one-off ECS task or equivalent deployment step.
-  5. Target Amazon RDS with automated backups, point-in-time recovery, Multi-AZ for production, and deletion protection.
-  6. Configure separate staging/production backup and retention settings; test restore and PITR.
-  7. Separate seed data from migrations and disable reset outside approved test environments.
+- Current state: **Local PR-006 controls, disposable-database acceptance, and deployed local API rollout/readiness are verified.** Application Alembic and local/demo Olist DDL remain intentionally separate. The one-off migration runner uses a PostgreSQL session advisory lock and timeout; unit tests verify that a failed migration blocks API rollout. Logical backups use an exported repeatable-read snapshot, private custom-format dump, checksum manifest, and restore checks for empty/distinct targets, revision/schema version, row counts, RLS/policies, and configured grants. Olist seeding defaults disabled and requires local/test guards; destructive reset requires a setting plus two CLI flags.
+- Evidence: `app/scripts/migrate.py`, `app/scripts/deploy_local.py`, `app/scripts/database_backup.py`, `app/scripts/seed_db.py`, `app/tests/test_database_operations.py`, `app/tests/test_pr006_database_drill.py`, `docs/database-operations.md`
+- **1. PR-006 local blockers**
+  - None remain for the defined local rollout scope. The API image built successfully and only the API container was recreated with dependencies left running. Since application Alembic was already at head `20261231_0003`, no migration was run. Liveness and readiness returned HTTP 200/`ok`, OpenAPI exposed 24 paths, and the unauthenticated current-company route returned HTTP 401. Readiness is aggregate and does not expose a per-dependency breakdown. A sanitized post-restart log scan found 0 error lines, 1 warning line, and 0 secret-pattern matches; these health/auth checks made no provider calls.
+  - The disposable PostgreSQL 15 `tmpfs` drill verified base→head, repeated head, lock contention, offline SQL, head→base→head, custom-format backup/restore for both databases, checksums, point-consistency marker, RLS/policies, and application/analytics grants. The test creates no Compose DB or persistent volume and removes only its own uniquely named disposable container.
+  - Seed schema creation and CSV loading are separate modes; reset is rejected unless local/test target, `ALLOW_DESTRUCTIVE_SEED_RESET=true`, `--reset`, and `--confirm-reset` are all present. Unit tests cover disallowed profiles/targets, schema/data separation, and reset guards.
+  - Before/after aggregates matched across all nine application tables and eight Olist tables; application revision remained `20261231_0003`. Company and usage-ledger RLS, forced RLS, policies, and the runtime INSERT privilege remained present. The runtime role is not superuser or `BYPASSRLS`; its usage-ledger SELECT/UPDATE/DELETE privileges were also present before and after the rollout. Existing application/Olist data was not reset, overwritten, backed up, restored, truncated, or downgraded.
+- **2. Deferred staging/production work**
+  1. PR-007 environment separation and PR-026 AWS landing-zone/account controls remain prerequisites to AWS staging; neither RDS nor ECS migration tasks were provisioned or tested.
+  2. Configure RDS backup/PITR, restore access, encryption, monitoring, retention, RPO/RTO, deletion protection, and a staging restore drill. These are product/operations decisions; no targets are inferred here.
+  3. Implement CI/CD gating so the migration one-off task succeeds before application rollout, and rehearse expand/contract migration and application rollback.
+  4. Verify database roles and grants in deployed staging, then restore into an isolated staging target and run API/readiness/tenant-isolation checks before any real-company data.
+  5. Decide whether local/demo Olist fixtures belong in staging. Before real-company staging data, inventory and purge any demo rows/data-source assignments with the documented count and isolation checks; no automatic staging purge is implemented.
+- **3. Data recovery and seed follow-ups**
+  1. PostgreSQL roles/memberships are cluster-scoped and are not included in per-database dumps; provision and verify them before restore.
+  2. Local Compose Redis persistence is disabled. Its quota/rate-limit counters reset on restart, and there is no reconstruction from the durable usage ledger; decide persistence or implement and test reconstruction before staging.
+  3. Qdrant cache recovery is not automated; decide whether cache contents are rebuilt or backed up and verify tenant scope/expiry after recovery.
+  4. Select backup retention, encrypted storage, backup ownership/alerts, restore approval, and restore objectives explicitly.
 - Files or folders to create or change: migration directory/configuration, `seed_db.py`, deployment scripts, runbooks.
-- Acceptance criteria: Clean staging migrates, forward migration succeeds, backward/expand-contract rollout succeeds in rehearsal, RDS restore/PITR produces point-consistent data, and failed migration blocks deploy.
-- Verification method: Run migrations on disposable databases and execute a documented backup/restore drill.
+- Acceptance criteria: Local migration/backup/restore/seed controls pass on disposable PostgreSQL and the guarded local API rollout/readiness check succeeds; staging additionally requires the deferred infrastructure, deployment pipeline, operational decisions, and a deployed restore/rollback rehearsal.
+- Verification method: `pytest -q app/tests/test_database_operations.py app/tests/test_ingestion.py app/tests/test_pr006_database_drill.py`, Ruff, mypy, and the documented disposable PostgreSQL drill.
 - Depends on: PR-007, PR-026
 - Blocks real customers: Yes — data loss or failed schema change can damage customer data.
 
@@ -682,13 +692,13 @@ This work is deferred until after local testing and is not a PR-005 local accept
 
 ### PR-024 Separate seed/dummy data from production
 - Priority and Gate: P2; Staging
-- Current state: The seed script loads public Olist CSVs and `--reset` truncates data. This is appropriate for demo/test but must not be confused with real company data.
-- Evidence: `app/scripts/seed_db.py:17-35,70-112`, `app/data/raw/`
-- Gap: No environment guard or production removal/validation process exists.
+- Current state: Olist schema/data modes are separate, disabled by default, limited to local/test app environments and local PostgreSQL, and reset requires explicit environment and CLI confirmation. The staging demo-data inventory/purge process is documented but not deployed or executed.
+- Evidence: `app/scripts/seed_db.py`, `app/tests/test_ingestion.py`, `docs/database-operations.md`, `app/data/raw/`
+- Gap: Staging/production AWS account guards and purge verification are not implemented or run.
 - Step by step tasks to complete it:
-  1. Split seed profiles and require explicit test/demo environment.
-  2. Enforce AWS account/environment/deployment guards preventing `--reset` outside synthetic internal staging.
-  3. Add dummy-data inventory and purge verification.
+  1. Keep the seed profile disabled in deployed environments and verify that no production runtime URL is used by local seed operators.
+  2. After PR-007/026, enforce AWS account/environment/deployment guards preventing seed/reset outside an explicitly synthetic internal environment.
+  3. Before real-company staging data, inventory, remove, and verify Olist/demo source assignments and rows using the documented process.
 - Files or folders to create or change: `app/scripts/seed_db.py`, environment config, CI/deploy checks.
 - Acceptance criteria: Production startup cannot truncate/load Olist data; staging/dummy purge is verified.
 - Verification method: Run seed/reset against disposable protected environments and confirm production guard rejects it.
@@ -997,7 +1007,7 @@ This work is deferred until after local testing and is not a PR-005 local accept
 3. **The local semantic cache is tenant-scoped, but production cache access, deletion, retention, and backup behavior are not verified.** Impact: customer cache data may outlive access or be unavailable during recovery. Linked to PR-003, PR-023.
 4. **The local company/user model is implemented, but customer data-source provisioning and company lifecycle/export/deletion are incomplete.** Impact: a real company cannot yet be safely provisioned and supported end to end. Linked to PR-011, PR-003, PR-015, PR-027.
 5. **Deployment and infrastructure are placeholders.** Impact: no reproducible staging/production or rollback. Linked to PR-008, PR-006.
-6. **No migration framework or restore test exists.** Impact: schema/data loss during deployment or incident. Linked to PR-006.
+6. **No production migration pipeline or managed restore evidence exists.** Local migration and logical restore drills pass, but RDS/ECS deployment and production recovery remain unverified. Linked to PR-006, PR-008, PR-026.
 7. **LLM/E2B/Qdrant controls have not been verified against staging services.** Impact: provider, quota, ledger, or cleanup behavior may differ under outages or real usage. Linked to PR-005, PR-029.
 8. **LLM outputs are not evaluated and prompt/response PII handling is ad hoc.** Impact: wrong SQL, fabricated answers, or sensitive data exposure. Linked to PR-010, PR-013.
 9. **Logging and health lack correlation, metrics, readiness, and alerting.** Impact: incidents may go unnoticed and be untraceable. Linked to PR-009.

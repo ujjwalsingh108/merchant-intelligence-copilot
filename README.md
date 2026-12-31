@@ -4,11 +4,13 @@ Merchant Intelligence Copilot is a FastAPI application that turns natural-langua
 
 ## Authentication setup
 
-Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Add the required local settings directly to the ignored `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, configure `APPLICATION_ADMIN_DATABASE_URL` for the local application database, apply migrations with `alembic upgrade head`, start Redis with `docker compose up -d redis`, then start with `make run`. For real delivery, merge `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` into the existing `.env`; `EMAIL_FROM` must use a verified Resend sending domain. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, Resend configuration, and known limitations.
+Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Add the required local settings directly to the ignored `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, configure `APPLICATION_ADMIN_DATABASE_URL` for the local application database, then run `make migrate` before starting with `make run`. For real delivery, merge `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` into the existing `.env`; `EMAIL_FROM` must use a verified Resend sending domain. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, Resend configuration, and known limitations.
 
 PR-003 tenant isolation architecture, including active-company selection, data sources, SQL role/search-path behavior, RLS migration, and semantic-cache scoping, is documented in [docs/tenant-isolation.md](docs/tenant-isolation.md).
 
 Docker Compose passes explicit runtime settings to the API; migration and tenant-provisioning admin URLs are intentionally not passed to that container. Configure separate application and analytics runtime URLs and roles before starting the API. Alembic uses `APPLICATION_ADMIN_DATABASE_URL`; tenant provisioning uses `ANALYTICS_DATABASE_ADMIN_URL` plus the application admin URL to register the data source.
+
+Application Alembic migrations and the local/demo Olist schema are separate. Use the guarded migration, seed, and logical backup/restore procedures in [docs/database-operations.md](docs/database-operations.md); the local deployment command runs migrations before starting or rebuilding the API.
 
 ## 1. Objective
 
@@ -128,11 +130,14 @@ flowchart LR
 | [app/tools/chart_generator.py](app/tools/chart_generator.py) | Generates matplotlib code and runs it through E2B | Settings, LLM, logging | Agent nodes | External LLM and E2B API calls |
 | [app/tools/semantic_cache.py](app/tools/semantic_cache.py) | Embeds questions and stores/looks up query payloads | Settings, Qdrant, FastEmbed | API routes | Qdrant collection and point writes/reads |
 | [app/tools/code_executor.py](app/tools/code_executor.py) | Placeholder comment only | None | Not used | None |
-| [app/scripts/seed_db.py](app/scripts/seed_db.py) | Applies DDL and loads raw CSV files | Settings, logging, schema SQL | Developer/CLI only | PostgreSQL writes and optional truncation |
+| [app/scripts/seed_db.py](app/scripts/seed_db.py) | Applies guarded Olist schema or loads raw CSV files | Settings, logging, schema SQL | Explicit local/demo/test CLI only | PostgreSQL writes; reset requires two explicit guards |
+| [app/scripts/migrate.py](app/scripts/migrate.py) | Runs Alembic with a PostgreSQL advisory lock and timeout | Settings, Alembic | One-off CLI or local deployment | Application database schema changes |
+| [app/scripts/database_backup.py](app/scripts/database_backup.py) | Creates checksummed logical backups and verifies restore | Settings, PostgreSQL client tools | Operator CLI only | Reads source; restores only into a distinct, empty target |
+| [app/scripts/deploy_local.py](app/scripts/deploy_local.py) | Blocks local API rollout unless migrations succeed | Migration runner, Docker Compose | `make up` / `make deploy-local` | Rebuilds/starts the API service |
 | [app/scripts/export_schema.py](app/scripts/export_schema.py) | Inspects PostgreSQL and writes the schema dictionary | Settings, logging | Developer/CLI only | PostgreSQL reads and markdown file write |
 | [app/scripts/test_sandbox.py](app/scripts/test_sandbox.py) | Placeholder comment only | None | Not used | None |
 | [app/data/](app/data/) | DDL, data dictionary, sample data, and seed CSVs | Seed/export scripts | SQL generator and seed/export scripts | File reads; seed script database writes |
-| [app/tests/](app/tests/) | Tests modules with mocks and FastAPI async clients | Application modules | pytest | Mocked external calls; test DB mocks |
+| [app/tests/](app/tests/) | Unit/API tests plus disposable PostgreSQL migration/backup/restore drill | Application modules and isolated PostgreSQL test container | pytest | Mocked providers; PostgreSQL mutations only in disposable test DBs |
 | [app/infra/](app/infra/) | Placeholder Terraform declarations | Not implemented | Terraform if manually configured | Not implemented |
 | [.github/workflows/](.github/workflows/) | Placeholder CI/CD workflow comments | None | GitHub Actions if configured | Not implemented |
 
@@ -149,7 +154,7 @@ The implemented structure is a small two-directional layer: FastAPI routes orche
 7. [app/agent/graph.py](app/agent/graph.py) constructs the LangGraph workflow at import time.
 8. Route execution imports the cached `copilot_graph`; no worker, queue, cron, or separate agent registry is present.
 
-Developer entry points are [app/scripts/seed_db.py](app/scripts/seed_db.py) and [app/scripts/export_schema.py](app/scripts/export_schema.py). They are invoked as Python modules/scripts and are not started by FastAPI.
+Developer/operator entry points include [app/scripts/seed_db.py](app/scripts/seed_db.py), [app/scripts/migrate.py](app/scripts/migrate.py), [app/scripts/database_backup.py](app/scripts/database_backup.py), and [app/scripts/export_schema.py](app/scripts/export_schema.py). They are not started automatically by FastAPI.
 
 ## 7. End-to-End Flows
 
@@ -173,10 +178,11 @@ Developer entry points are [app/scripts/seed_db.py](app/scripts/seed_db.py) and 
 
 ### Flow 3: Database seeding
 
-1. [app/scripts/seed_db.py](app/scripts/seed_db.py) loads settings and creates a synchronous SQLAlchemy engine.
-2. It reads [app/data/olist_schema.sql](app/data/olist_schema.sql), splits statements on semicolons, and applies DDL in a transaction.
-3. Tables are loaded parent-first from the CSV files in [app/data/raw/](app/data/raw/).
-4. Existing tables are skipped unless `--reset` is supplied; reset truncates the loaded tables in reverse dependency order.
+1. `make up` or `make deploy-local` runs [app/scripts/migrate.py](app/scripts/migrate.py) before the API container is built or started.
+2. The application tables are managed only by Alembic; the Olist analytics database remains separate.
+3. `python -m app.scripts.seed_db --profile demo --mode schema` applies the Olist DDL in its own transaction; it does not load CSVs.
+4. `python -m app.scripts.seed_db --profile demo --mode data` loads CSVs parent-first and skips already populated tables.
+5. Olist seeding requires local/test settings and a local PostgreSQL host. Reset additionally requires `ALLOW_DESTRUCTIVE_SEED_RESET=true` and both `--reset --confirm-reset`.
 
 ```mermaid
 sequenceDiagram
@@ -284,7 +290,7 @@ The schema also defines analytical indexes on order timestamps/status/customer a
 
 Qdrant collection `merchant_query_cache` is a vector cache. It is not a relational migration or source of truth. The collection stores question, SQL, row fields, chart fields, and final answer.
 
-SQLAlchemy ORM models cover application identity, tenancy, audit, and AI usage data; Alembic migrations version application-database changes. The analytics Olist DDL is still managed by [app/scripts/seed_db.py](app/scripts/seed_db.py), which applies DDL and loads CSVs. Transactions are explicit in the seed and read-only query paths. No seed command is registered in [Makefile](Makefile) or [pyproject.toml](pyproject.toml); run [app/scripts/seed_db.py](app/scripts/seed_db.py) directly.
+SQLAlchemy ORM models cover application identity, tenancy, audit, and AI usage data; Alembic migrations version application-database changes. The analytics Olist DDL is still managed by [app/scripts/seed_db.py](app/scripts/seed_db.py), which separates schema creation from CSV loading. Transactions are explicit in the seed and read-only query paths. `make seed-schema` and `make seed-data` are local operator shortcuts; both require explicit demo profile selection.
 
 ## 11. Auth, Tenancy, and Security Boundaries
 
@@ -332,29 +338,33 @@ docker compose build
 
 Create or configure `.env` with the required settings in the Configuration table. Do not copy real values from an existing `.env` file.
 
-### Services
+### Services and guarded local deployment
 
 ```bash
-docker compose up -d
+docker compose up -d postgres qdrant redis
+make deploy-local
 ```
 
-This starts PostgreSQL, pgAdmin, Qdrant, Redis, and the API as declared in [docker-compose.yml](docker-compose.yml).
+The deploy command applies migrations first and does not start or rebuild the API if migration fails. It then builds/starts the API through Compose; no Docker volume is removed. `make up` uses the same guarded path. For a direct host run, `make run` also migrates first. Avoid starting the API with a direct unguarded `docker compose up api` before migrations.
 
 ### Database seed
 
-No Makefile target exists for seeding. From the repository root, run:
+Application migrations and the Olist demo schema/data are separate. Seeding defaults to disabled. From the repository root, explicitly apply the Olist DDL and then load CSVs:
 
 ```bash
-python app/scripts/seed_db.py
+make seed-schema
+make seed-data
 ```
 
-Use `--reset` to truncate and reload existing Olist tables:
+Reset is destructive and requires both an environment opt-in and a CLI confirmation:
 
 ```bash
-python app/scripts/seed_db.py --reset
+ALLOW_DESTRUCTIVE_SEED_RESET=true python -m app.scripts.seed_db --profile demo --mode data --reset --confirm-reset
 ```
 
-Export the live PostgreSQL schema dictionary with:
+The seed script refuses non-local/test app environments and non-local PostgreSQL targets. The explicit reset command is for synthetic demo/test data only; never point it at customer data. See [docs/database-operations.md](docs/database-operations.md) for migration, backup, restore, and purge guidance.
+
+Export the PostgreSQL schema dictionary with:
 
 ```bash
 python app/scripts/export_schema.py

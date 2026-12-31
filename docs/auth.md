@@ -12,7 +12,7 @@ Company tenant isolation is implemented in the authenticated query and data-sour
 
 1. Add required local service variables directly to `.env`. Do not replace an existing `.env` wholesale; merge missing keys while preserving existing values.
 2. Set `APP_ENV=local`, `EMAIL_PROVIDER=console`, and a local action URL.
-3. Run `alembic upgrade head`.
+3. Run `make migrate` to apply the application Alembic migrations through the advisory-lock/timeout runner.
 4. Start Redis with `docker compose up -d redis` when running the API outside Compose.
 5. Start the API with `make run`.
 6. Use the console provider to see local action links.

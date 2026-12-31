@@ -14,9 +14,15 @@
 | `APPLICATION_RUNTIME_DATABASE_URL` | Required by staging/production and Docker API startup | None | Application database URL for runtime identity, membership, sessions, and audit operations | `app/core/config.py`, `app/main.py`, `app/core/application_database.py` |
 | `APPLICATION_RUNTIME_DATABASE_ROLE` | Required by staging/production and Docker API startup | None | Expected username for the application runtime URL | `app/main.py`, `app/core/application_database.py` |
 | `APPLICATION_ADMIN_DATABASE_URL` | Required for Alembic and application-database admin operations | None | Privileged application database URL; do not pass it to the API container | `alembic/env.py`, `app/core/config.py` |
+| `APPLICATION_RESTORE_DATABASE_URL` | Optional; required only to restore an application backup | None | Admin connection to a pre-created, empty application restore target distinct from the backup source; do not pass it to the API container | `app/core/config.py`, `app/scripts/database_backup.py` |
 | `ANALYTICS_DATABASE_URL` | Required by staging/production and Docker API startup | None | Analytics database runtime URL | `app/main.py`, `app/core/database.py` |
 | `ANALYTICS_RUNTIME_DATABASE_ROLE` | Required by staging/production and Docker API startup | None | Expected username for the analytics runtime URL | `app/main.py`, `app/core/database.py` |
 | `ANALYTICS_DATABASE_ADMIN_URL` | Required for analytics provisioning/admin operations | None | Privileged analytics database URL; do not pass it to the API container | `app/core/config.py`, `app/scripts/provision_tenant.py` |
+| `ANALYTICS_RESTORE_DATABASE_URL` | Optional; required only to restore an analytics backup | None | Admin connection to a pre-created, empty analytics restore target distinct from the backup source; do not pass it to the API container | `app/core/config.py`, `app/scripts/database_backup.py` |
+| `MIGRATION_TIMEOUT_SECONDS` | Optional; used by the one-off migration runner | `600` (maximum `3600`) | Hard timeout for the Alembic subprocess; migration failure blocks local API rollout | `app/core/config.py`, `app/scripts/migrate.py` |
+| `SEED_PROFILE` | Optional; must be explicitly selected for local/test seeding | `disabled` | Enables only `demo` or `test` Olist seed runs; application environments outside local/test are rejected | `app/core/config.py`, `app/scripts/seed_db.py` |
+| `ALLOW_DESTRUCTIVE_SEED_RESET` | Set to `true` only for an intended synthetic-data reset | `false` | First of two reset guards; the CLI also requires both `--reset` and `--confirm-reset` | `app/core/config.py`, `app/scripts/seed_db.py` |
+| `BACKUP_DIR` | Optional; local operator tooling only | `~/.merchant-intelligence-copilot/backups` | Destination for private logical backups; repository paths are rejected | `app/core/config.py`, `app/scripts/database_backup.py` |
 | `GROQ_API_KEY` | Required when Groq is the active or fallback provider; staging/production startup validates it | None | Groq API credential | `app/core/config.py`, `app/core/llm.py`, `app/main.py` |
 | `GROQ_MODEL` | Optional | `openai/gpt-oss-20b` | Groq-compatible model identifier | `app/core/config.py`, `app/core/llm.py` |
 | `E2B_API_KEY` | Required when `CHART_GENERATION_MODE=e2b`; staging/production startup validates it | None | E2B sandbox credential | `app/core/config.py`, `app/tools/chart_generator.py`, `app/main.py` |
@@ -95,6 +101,8 @@ Quota and pricing defaults are local-development defaults, not approved producti
 Positive constraints exist for numeric settings, but upper bounds for pool size, token lifetimes, cache lifetime, query timeout, and row count are not defined in code. Product/operations must select and validate these caps before production sizing; this document does not invent launch or load targets.
 
 The Redis limiter uses atomic sliding windows and HMAC-derived identifiers. Login lockout begins after five invalid credentials, then increases to five and fifteen minutes after ten and twenty failures within the one-hour failure window. These are current code defaults, not customer-configurable settings. Readiness reports Redis as a dependency; health endpoints bypass the global request limiter so they remain usable during backend outages.
+
+Application migrations run through the one-off advisory-lock/timeout runner before the local API rollout; API startup does not run migrations. Application Alembic schema and the versioned local/demo Olist schema are intentionally separate. Logical backup/restore commands, empty-target and checksum guards, recovery checks, backup cleanup, and required operator decisions are documented in [docs/database-operations.md](database-operations.md). Backup manifests contain revision/schema version, table counts, RLS/policy and grant status, tool version, size, and checksum, but no connection URL or database name. Backup files contain database contents and must be protected as sensitive data.
 
 ## Local Docker service settings
 
