@@ -14,6 +14,7 @@ from app.auth.models import AuthSession, User
 from app.auth.tenant import TenantContext
 from app.core.application_database import get_application_db
 from app.main import app
+from app.tools.semantic_cache import CacheIntegrationError
 
 
 @pytest.fixture(autouse=True)
@@ -176,3 +177,54 @@ async def test_query_endpoint_handles_internal_error() -> None:
             )
 
     assert response.status_code == 500
+
+
+@pytest.mark.asyncio
+async def test_query_endpoint_maps_cache_lookup_failure_to_503() -> None:
+    with patch(
+        "app.api.routes.semantic_cache.lookup",
+        new=AsyncMock(side_effect=CacheIntegrationError("cache_unavailable")),
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            response = await client.post(
+                "/api/v1/query",
+                json={"question": "Total orders by status"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "cache_unavailable"}}
+
+
+@pytest.mark.asyncio
+async def test_query_endpoint_maps_cache_store_failure_to_503() -> None:
+    state = {
+        "sql_query": "SELECT COUNT(*) FROM orders",
+        "row_count": 1,
+        "columns": ["count"],
+        "rows": [{"count": 1}],
+        "final_answer": "One order.",
+    }
+    with (
+        patch("app.api.routes.run_copilot", new=AsyncMock(return_value=state)),
+        patch("app.api.routes.semantic_cache.lookup", new=AsyncMock(return_value=None)),
+        patch(
+            "app.api.routes.semantic_cache.store",
+            new=AsyncMock(side_effect=CacheIntegrationError("cache_unavailable")),
+        ),
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            response = await client.post(
+                "/api/v1/query",
+                json={"question": "Total orders by status"},
+                headers={"Authorization": "Bearer test-token"},
+            )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "cache_unavailable"}}

@@ -20,10 +20,39 @@ class Settings(BaseSettings):
     ANALYTICS_DATABASE_URL: str | None = None
     ANALYTICS_DATABASE_ADMIN_URL: str | None = None
     ANALYTICS_RUNTIME_DATABASE_ROLE: str | None = None
-    GROQ_API_KEY: SecretStr
+    GROQ_API_KEY: SecretStr | None = None
     GROQ_MODEL: str = "openai/gpt-oss-20b"
-    E2B_API_KEY: SecretStr
+    LLM_PROVIDER: str = "groq"
+    LLM_FALLBACK_ENABLED: bool = False
+    LLM_FALLBACK_PROVIDER: str | None = None
+    LLM_FALLBACK_ALLOW_REAL_COMPANY: bool = False
+    BEDROCK_ENABLED: bool = False
+    BEDROCK_MODEL_ID: str | None = None
+    AWS_REGION: str | None = None
+    QUERY_DEADLINE_SECONDS: float = Field(default=60.0, gt=0, le=300)
+    LLM_REQUEST_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0, le=120)
+    LLM_MAX_RETRIES: int = Field(default=2, ge=0, le=3)
+    LLM_MAX_INPUT_TOKENS: int = Field(default=8192, gt=0, le=32768)
+    LLM_MAX_OUTPUT_TOKENS: int = Field(default=2048, gt=0, le=8192)
+    LLM_COMPANY_RPM_LIMIT: int = Field(default=60, gt=0, le=10000)
+    LLM_COMPANY_TPM_LIMIT: int = Field(default=30000, gt=0, le=10000000)
+    LLM_COMPANY_DAILY_TOKEN_LIMIT: int = Field(default=200000, gt=0, le=100000000)
+    LLM_COMPANY_MONTHLY_COST_LIMIT_USD: float = Field(default=0, ge=0, le=1000000)
+    LLM_COMPANY_CONCURRENCY_LIMIT: int = Field(default=2, gt=0, le=100)
+    LLM_GROQ_INPUT_USD_PER_MILLION: float = Field(default=0, ge=0, le=10000)
+    LLM_GROQ_OUTPUT_USD_PER_MILLION: float = Field(default=0, ge=0, le=10000)
+    LLM_BEDROCK_INPUT_USD_PER_MILLION: float = Field(default=0, ge=0, le=10000)
+    LLM_BEDROCK_OUTPUT_USD_PER_MILLION: float = Field(default=0, ge=0, le=10000)
+    LLM_LEDGER_FAIL_CLOSED: bool = True
+    E2B_API_KEY: SecretStr | None = None
+    E2B_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=120)
+    E2B_TERMINATION_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, le=30)
+    CHART_GENERATION_MODE: str = "e2b"
     QDRANT_URL: str = "http://localhost:6333"
+    QDRANT_TIMEOUT_SECONDS: float = Field(default=3.0, gt=0, le=30)
+    EMBEDDING_TIMEOUT_SECONDS: float = Field(default=15.0, gt=0, le=60)
+    CACHE_LOOKUP_FAIL_OPEN: bool = True
+    CACHE_STORE_FAIL_OPEN: bool = True
 
     DB_POOL_SIZE: int = Field(default=10, gt=0)
     DB_MAX_OVERFLOW: int = Field(default=20, ge=0)
@@ -143,6 +172,31 @@ class Settings(BaseSettings):
             or (port is not None and not 1 <= port <= 65535)
         ):
             raise ValueError("RATE_LIMIT_REDIS_URL must be a Redis URL with a database number")
+        return value
+
+    @field_validator("LLM_PROVIDER", "LLM_FALLBACK_PROVIDER")
+    @classmethod
+    def validate_llm_provider(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if normalized not in {"groq", "bedrock"}:
+            raise ValueError("LLM provider must be 'groq' or 'bedrock'")
+        return normalized
+
+    @field_validator("CHART_GENERATION_MODE")
+    @classmethod
+    def validate_chart_generation_mode(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in {"e2b", "disabled"}:
+            raise ValueError("CHART_GENERATION_MODE must be 'e2b' or 'disabled'")
+        return normalized
+
+    @field_validator("GROQ_MODEL", "BEDROCK_MODEL_ID")
+    @classmethod
+    def validate_model_id(cls, value: str | None) -> str | None:
+        if value is not None and (not value.strip() or len(value) > 256):
+            raise ValueError("Model IDs must be non-empty and at most 256 characters")
         return value
 
     @property

@@ -1,6 +1,6 @@
 # Environment Configuration
 
-`app/core/config.py` is the application settings source of truth. Settings read `.env` and process environment variables; empty values are ignored, so an empty optional URL does not replace a configured runtime URL. Docker Compose reads `.env` for interpolation and passes an explicit subset into the API container. The root `.env.example` contains only safe PR-004 local defaults, not a complete environment manifest. Add local variables directly to the ignored `.env`; use the hosting or CI secret store for deployed environments.
+`app/core/config.py` is the application settings source of truth. Settings read `.env` and process environment variables; empty values are ignored, so an empty optional URL does not replace a configured runtime URL. Docker Compose reads `.env` for interpolation and passes an explicit subset into the API container. There is no `.env.example`; add local variables directly to the ignored `.env` and use the hosting or CI secret store for deployed environments.
 
 ## Application settings
 
@@ -17,9 +17,9 @@
 | `ANALYTICS_DATABASE_URL` | Required by staging/production and Docker API startup | None | Analytics database runtime URL | `app/main.py`, `app/core/database.py` |
 | `ANALYTICS_RUNTIME_DATABASE_ROLE` | Required by staging/production and Docker API startup | None | Expected username for the analytics runtime URL | `app/main.py`, `app/core/database.py` |
 | `ANALYTICS_DATABASE_ADMIN_URL` | Required for analytics provisioning/admin operations | None | Privileged analytics database URL; do not pass it to the API container | `app/core/config.py`, `app/scripts/provision_tenant.py` |
-| `GROQ_API_KEY` | Application startup in every environment | None; required setting | Groq API credential | `app/core/config.py`, `app/core/llm.py` |
+| `GROQ_API_KEY` | Required when Groq is the active or fallback provider; staging/production startup validates it | None | Groq API credential | `app/core/config.py`, `app/core/llm.py`, `app/main.py` |
 | `GROQ_MODEL` | Optional | `openai/gpt-oss-20b` | Groq-compatible model identifier | `app/core/config.py`, `app/core/llm.py` |
-| `E2B_API_KEY` | Application startup in every environment | None; required setting | E2B sandbox credential | `app/core/config.py`, `app/tools/chart_generator.py` |
+| `E2B_API_KEY` | Required when `CHART_GENERATION_MODE=e2b`; staging/production startup validates it | None | E2B sandbox credential | `app/core/config.py`, `app/tools/chart_generator.py`, `app/main.py` |
 | `QDRANT_URL` | Optional | `http://localhost:6333` | Qdrant service URL | `app/core/config.py`, `app/tools/semantic_cache.py` |
 | `DB_POOL_SIZE` | Optional; must be positive | `10` | SQLAlchemy connection pool size | `app/core/config.py`, `app/core/database.py` |
 | `DB_MAX_OVERFLOW` | Optional; must be non-negative | `20` | Additional SQLAlchemy connections above pool size | `app/core/config.py`, `app/core/database.py` |
@@ -53,6 +53,44 @@
 | `SEMANTIC_CACHE_TTL_HOURS` | Optional; must be positive | `24` | Semantic-cache expiration duration | `app/core/config.py`, `app/tools/semantic_cache.py` |
 | `TENANT_QUERY_TIMEOUT_MS` | Optional; must be positive | `10000` | Tenant query execution timeout | `app/core/config.py`, `app/tools/db_retriever.py` |
 | `TENANT_QUERY_MAX_ROWS` | Optional; must be positive | `500` | Maximum rows returned by tenant query execution | `app/core/config.py`, `app/tools/db_retriever.py` |
+
+## AI provider, quota, chart, and cache settings
+
+| Variable | Required when | Default | Purpose | Used in |
+|---|---|---|---|---|
+| `LLM_PROVIDER` | Required provider choice; staging/production must have the matching provider config | `groq` | Selects `groq` or `bedrock` | `app/core/config.py`, `app/core/llm.py`, `app/main.py` |
+| `LLM_FALLBACK_ENABLED` | Optional; enable only after provider decision and tests | `false` | Enables transient-error fallback | `app/core/config.py`, `app/core/llm.py` |
+| `LLM_FALLBACK_PROVIDER` | Required when fallback is enabled; must differ from primary provider | None | Selects the fallback provider | `app/core/config.py`, `app/core/llm.py`, `app/main.py` |
+| `LLM_FALLBACK_ALLOW_REAL_COMPANY` | Product/operations approval required before enabling real-company fallback | `false` | Explicitly permits fallback for non-demo company data | `app/core/config.py`, `app/core/llm.py` |
+| `BEDROCK_ENABLED` | Set to `true` only after Bedrock setup and explicit provider approval; not required for Groq | `false` | Explicitly enables the Bedrock adapter | `app/core/config.py`, `app/core/llm.py`, `app/main.py`, `docker-compose.yml` |
+| `BEDROCK_MODEL_ID` | Required only when Bedrock is enabled as the active or enabled fallback provider | None | Bedrock model or inference-profile identifier | `app/core/config.py`, `app/core/llm.py`, `app/main.py` |
+| `AWS_REGION` | Required only when Bedrock is enabled as the active or enabled fallback provider | None | Region for the Bedrock Runtime client | `app/core/config.py`, `app/core/llm.py`, `app/main.py` |
+| `QUERY_DEADLINE_SECONDS` | Optional; must be positive and at most 300 | `60` | Overall agent query deadline | `app/core/config.py`, `app/agent/graph.py` |
+| `LLM_REQUEST_TIMEOUT_SECONDS` | Optional; must be positive and at most 120 | `15` | Per-provider request timeout | `app/core/config.py`, `app/core/llm.py` |
+| `LLM_MAX_RETRIES` | Optional; 0–3 | `2` | Bounded retries for transient provider errors | `app/core/config.py`, `app/core/llm.py` |
+| `LLM_MAX_INPUT_TOKENS` | Optional; must be positive and at most 32768 | `8192` | Input token cap per provider call | `app/core/config.py`, `app/core/llm.py` |
+| `LLM_MAX_OUTPUT_TOKENS` | Optional; must be positive and at most 8192 | `2048` | Output token cap per provider call | `app/core/config.py`, `app/core/llm.py` |
+| `LLM_COMPANY_RPM_LIMIT` | Optional; choose limits based on product and provider quotas | `60` | Per-company requests per minute | `app/core/config.py`, `app/core/llm_quota.py` |
+| `LLM_COMPANY_TPM_LIMIT` | Optional; choose limits based on product and provider quotas | `30000` | Per-company in-flight/recent token budget | `app/core/config.py`, `app/core/llm_quota.py` |
+| `LLM_COMPANY_DAILY_TOKEN_LIMIT` | Optional; choose a limit before customer use | `200000` | Per-company daily token budget | `app/core/config.py`, `app/core/llm_quota.py` |
+| `LLM_COMPANY_MONTHLY_COST_LIMIT_USD` | Must be explicitly positive in staging/production | `0` | Per-company monthly cost ceiling in USD | `app/core/config.py`, `app/core/llm_quota.py`, `app/main.py` |
+| `LLM_COMPANY_CONCURRENCY_LIMIT` | Optional; choose limits based on product and provider quotas | `2` | Per-company concurrent provider calls | `app/core/config.py`, `app/core/llm_quota.py` |
+| `LLM_GROQ_INPUT_USD_PER_MILLION` / `LLM_GROQ_OUTPUT_USD_PER_MILLION` | Both must be positive when Groq is active or enabled as fallback in staging/production | `0` / `0` | Configured Groq input/output prices used for budget accounting | `app/core/config.py`, `app/core/llm.py`, `app/core/llm_quota.py`, `app/main.py` |
+| `LLM_BEDROCK_INPUT_USD_PER_MILLION` / `LLM_BEDROCK_OUTPUT_USD_PER_MILLION` | Both must be positive when Bedrock is active or enabled as fallback in staging/production | `0` / `0` | Configured Bedrock input/output prices used for budget accounting | `app/core/config.py`, `app/core/llm.py`, `app/core/llm_quota.py`, `app/main.py` |
+| `LLM_LEDGER_FAIL_CLOSED` | Must remain `true` in staging/production | `true` | Rejects provider calls when the usage ledger cannot be written | `app/core/config.py`, `app/core/llm.py`, `app/main.py` |
+| `E2B_TIMEOUT_SECONDS` | Optional; must be positive and at most 120 | `30` | E2B sandbox request/execution timeout | `app/core/config.py`, `app/tools/chart_generator.py` |
+| `E2B_TERMINATION_TIMEOUT_SECONDS` | Optional; must be positive and at most 30 | `5` | Bounded sandbox termination timeout | `app/core/config.py`, `app/tools/chart_generator.py` |
+| `CHART_GENERATION_MODE` | Optional; choose `e2b` or `disabled` | `e2b` | Enables E2B chart execution or disables chart generation | `app/core/config.py`, `app/tools/chart_generator.py`, `app/main.py` |
+| `QDRANT_TIMEOUT_SECONDS` | Optional; must be positive and at most 30 | `3` | Maximum duration for Qdrant operations | `app/core/config.py`, `app/tools/semantic_cache.py` |
+| `EMBEDDING_TIMEOUT_SECONDS` | Optional; must be positive and at most 60 | `15` | Maximum duration for local embedding generation | `app/core/config.py`, `app/tools/semantic_cache.py` |
+| `CACHE_LOOKUP_FAIL_OPEN` | Optional; explicitly choose availability versus cache dependency behavior | `true` | Serves without cache on lookup failure when true | `app/core/config.py`, `app/tools/semantic_cache.py` |
+| `CACHE_STORE_FAIL_OPEN` | Optional; explicitly choose availability versus cache dependency behavior | `true` | Continues after cache-store failure when true | `app/core/config.py`, `app/tools/semantic_cache.py` |
+
+Groq is the only active local LLM provider. AWS Bedrock setup is deferred until after local testing: do not create an AWS account/IAM setup for PR-005 local acceptance, add AWS access keys, or call live Bedrock. `BEDROCK_ENABLED=false` by default, and choosing Bedrock while it is disabled fails with `provider_configuration_error`; there is no silent switch between Groq and Bedrock. An existing `BEDROCK_MODEL_ID` or `AWS_REGION` value is optional while Groq is active and Bedrock is disabled.
+
+The provider-neutral adapter interface being ready is not the same as Bedrock being configured. Before staging uses real-company data, explicitly approve Groq for that data or complete and approve Bedrock setup. Bedrock fallback remains disabled until setup and approval are complete. `.env.example` is not used and must not be recreated; add new local keys directly to the ignored `.env` and document their names here, without copying values.
+
+Quota and pricing defaults are local-development defaults, not approved production limits or provider price commitments. Staging/production startup requires a positive monthly ceiling and positive input/output prices for the active provider and any enabled fallback. Bedrock uses the AWS SDK default credential chain after it is configured; no Bedrock API key setting is used. Provider/model, Region, prices, fallback policy, and company quota values require environment-specific approval and verification.
 
 Positive constraints exist for numeric settings, but upper bounds for pool size, token lifetimes, cache lifetime, query timeout, and row count are not defined in code. Product/operations must select and validate these caps before production sizing; this document does not invent launch or load targets.
 

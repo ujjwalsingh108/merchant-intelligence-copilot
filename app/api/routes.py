@@ -16,9 +16,11 @@ from app.auth.models import AuditEvent, Company, CompanyDataSource, Membership
 from app.auth.tenant import TenantContext
 from app.core.application_database import application_engine, get_application_db
 from app.core.database import check_db_health
+from app.core.llm import LLMCallError, map_llm_error
+from app.core.llm_quota import CompanyLLMQuota
 from app.core.logging import get_logger
 from app.core.rate_limit import enforce_rate_limits, scope_rule
-from app.tools.semantic_cache import semantic_cache
+from app.tools.semantic_cache import CacheIntegrationError, semantic_cache
 
 logger = get_logger(__name__)
 
@@ -101,12 +103,34 @@ async def invalidate_company_cache(
     db: Annotated[AsyncSession, Depends(get_application_db)],
 ):
     validate_csrf(request)
-    await semantic_cache.invalidate(
-        {
-            "company_id": str(tenant.company_id),
-            "data_source_id": str(tenant.data_source_id),
-        }
-    )
+    try:
+        await semantic_cache.invalidate(
+            {
+                "company_id": str(tenant.company_id),
+                "data_source_id": str(tenant.data_source_id),
+                "schema_version": str(tenant.schema_version),
+            }
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Company cache invalidation failed (error_type=%s)", type(exc).__name__)
+        db.add(
+            AuditEvent(
+                actor_user_id=tenant.user_id,
+                company_id=tenant.company_id,
+                event_type="cache_invalidation",
+                outcome="failure",
+                request_id=getattr(request.state, "request_id", None),
+                metadata_={
+                    "data_source_id": str(tenant.data_source_id),
+                    "error_category": "cache_unavailable",
+                },
+            )
+        )
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "cache_unavailable"},
+        ) from None
     db.add(
         AuditEvent(
             actor_user_id=tenant.user_id,
@@ -176,11 +200,17 @@ async def query_copilot(
         "data_source_id": str(tenant.data_source_id),
         "schema_version": tenant.schema_version,
     }
-    cached = await semantic_cache.lookup(
-        question=payload.question,
-        tenant=tenant_payload,
-        needs_chart=payload.needs_chart,
-    )
+    try:
+        cached = await semantic_cache.lookup(
+            question=payload.question,
+            tenant=tenant_payload,
+            needs_chart=payload.needs_chart,
+        )
+    except CacheIntegrationError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "cache_unavailable"},
+        ) from None
     if cached is not None:
         db.add(
             AuditEvent(
@@ -214,8 +244,11 @@ async def query_copilot(
             question=payload.question,
             needs_chart=payload.needs_chart,
             max_retries=payload.max_retries,
+            request_id=getattr(request.state, "request_id", None),
+            quota=CompanyLLMQuota(request.app.state.rate_limiter.redis),
             tenant={
                 "company_id": str(tenant.company_id),
+                "user_id": str(tenant.user_id),
                 "data_source_id": str(tenant.data_source_id),
                 "kind": tenant.data_source_kind,
                 "schema": tenant.data_source_schema,
@@ -223,8 +256,31 @@ async def query_copilot(
                 "schema_version": tenant.schema_version,
             },
         )
+    except LLMCallError as exc:
+        status_code, public_code = map_llm_error(exc)
+        db.add(
+            AuditEvent(
+                actor_user_id=tenant.user_id,
+                company_id=tenant.company_id,
+                event_type="provider_call",
+                outcome="failure",
+                request_id=getattr(request.state, "request_id", None),
+                metadata_={
+                    "data_source_id": str(tenant.data_source_id),
+                    "operation": "query",
+                    "error_category": exc.category,
+                },
+            )
+        )
+        await db.commit()
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+        raise HTTPException(
+            status_code=status_code,
+            detail={"code": public_code},
+            headers=headers,
+        ) from None
     except Exception as exc:
-        logger.exception("Unhandled error while running copilot workflow")
+        logger.error("Copilot workflow failed (error_type=%s)", type(exc).__name__)
         db.add(
             AuditEvent(
                 actor_user_id=tenant.user_id,
@@ -244,12 +300,18 @@ async def query_copilot(
             detail="Failed to process merchant intelligence query.",
         ) from exc
 
-    await semantic_cache.store(
-        question=payload.question,
-        tenant=tenant_payload,
-        state=dict(state),
-        needs_chart=payload.needs_chart,
-    )
+    try:
+        await semantic_cache.store(
+            question=payload.question,
+            tenant=tenant_payload,
+            state=dict(state),
+            needs_chart=payload.needs_chart,
+        )
+    except CacheIntegrationError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "cache_unavailable"},
+        ) from None
     sql_hash = hashlib.sha256(str(state.get("sql_query") or "").encode()).hexdigest()
     db.add(
         AuditEvent(
@@ -263,6 +325,11 @@ async def query_copilot(
                 "cache_hit": False,
                 "row_count": state.get("row_count", 0),
                 "sql_hash": sql_hash,
+                "chart_status": (
+                    "success"
+                    if state.get("chart_base64")
+                    else state.get("chart_error") or "not_requested"
+                ),
             },
         )
     )

@@ -21,6 +21,7 @@ redis = "^5.2.0"                 # Distributed rate-limit storage
 langgraph = "*"                  # State machine for the agent workflow
 langchain = "*"
 langchain-groq = "*"             # Core wrapper for Groq
+boto3 = "^1.35.0"                 # AWS Bedrock Runtime client using the default credential chain
 langchain-anthropic = "*"        # (Optional) If you want to use Claude 3.5 Sonnet
 langsmith = "*"                  # LLM tracing, evaluations, and observability
 tiktoken = "*"                   # Token counting for cost estimation

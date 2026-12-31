@@ -32,7 +32,7 @@ Docker Compose passes explicit runtime settings to the API; migration and tenant
 | Language | Python 3.10+ declared by Poetry; Docker runtime uses Python 3.11 | [pyproject.toml](pyproject.toml), [Dockerfile](Dockerfile) |
 | API | FastAPI, Uvicorn | [pyproject.toml](pyproject.toml), [app/main.py](app/main.py) |
 | Workflow | LangGraph `StateGraph` | [app/agent/graph.py](app/agent/graph.py) |
-| LLM | Groq through `langchain-groq`; `ChatGroq` is constructed centrally | [app/core/llm.py](app/core/llm.py), [pyproject.toml](pyproject.toml) |
+| LLM | Provider-neutral call layer; Groq is active locally, while the Bedrock adapter is disabled pending post-local setup and approval | [app/core/llm.py](app/core/llm.py), [app/core/config.py](app/core/config.py) |
 | Embeddings | FastEmbed local `TextEmbedding` wrapper | [app/tools/semantic_cache.py](app/tools/semantic_cache.py) |
 | Vector cache | Qdrant Async client | [app/tools/semantic_cache.py](app/tools/semantic_cache.py), [docker-compose.yml](docker-compose.yml) |
 | Database | PostgreSQL | [app/data/olist_schema.sql](app/data/olist_schema.sql), [docker-compose.yml](docker-compose.yml) |
@@ -59,7 +59,10 @@ flowchart LR
     Routes --> Graph[app.agent.graph]
     Graph --> Nodes[app.agent.nodes]
     Nodes --> SQLGen[app.tools.sql_generator]
-    SQLGen --> Groq[Groq via app.core.llm]
+    SQLGen --> LLM[Provider-neutral app.core.llm]
+    LLM --> Groq[Groq]
+    LLM -. disabled until setup and approval .-> Bedrock[AWS Bedrock]
+    Nodes --> LLM
     Nodes --> DB[app.tools.db_retriever]
     DB --> Postgres[PostgreSQL]
     Nodes --> Charts[app.tools.chart_generator]
@@ -114,7 +117,7 @@ flowchart LR
 | [app/schemas/api_models.py](app/schemas/api_models.py) | Placeholder comment only | None | Not used | None |
 | [app/core/config.py](app/core/config.py) | Loads and validates settings from environment/.env | Pydantic settings | Main, database, LLM, tools, scripts | Reads local environment |
 | [app/core/database.py](app/core/database.py) | Creates the async SQLAlchemy engine and health check | Settings and logging | Main, SQL retriever | Database connections |
-| [app/core/llm.py](app/core/llm.py) | Constructs Groq chat models with optional retries | Settings | SQL, chart, synthesis modules | External LLM API calls |
+| [app/core/llm.py](app/core/llm.py) | Provider adapters, bounded calls, fallback policy, and usage-ledger writes | Settings and application DB session | SQL, chart, synthesis modules | External LLM API calls and usage-ledger writes |
 | [app/core/logging.py](app/core/logging.py) | Configures JSON stdout logging | Python logging | Main and application modules | Writes log records to stdout |
 | [app/agent/graph.py](app/agent/graph.py) | Builds and compiles the LangGraph state machine | Agent nodes and state | API route | Invokes tools through nodes |
 | [app/agent/state.py](app/agent/state.py) | Defines `AgentState` keys | Typing | Graph and nodes | None |
@@ -156,11 +159,11 @@ Developer entry points are [app/scripts/seed_db.py](app/scripts/seed_db.py) and 
 2. [app/api/routes.py](app/api/routes.py) asks [app/tools/semantic_cache.py](app/tools/semantic_cache.py) for a similar question.
 3. The cache creates/uses `merchant_query_cache` in Qdrant, embeds the question with FastEmbed, and applies a 0.92 cosine score threshold.
 4. On a miss, [app/agent/graph.py](app/agent/graph.py) invokes [app/agent/nodes.py](app/agent/nodes.py) through `generate_sql -> execute_sql`.
-5. [app/tools/sql_generator.py](app/tools/sql_generator.py) loads [app/data/schema_dictionary.md](app/data/schema_dictionary.md), prompts Groq through [app/core/llm.py](app/core/llm.py), extracts SQL, and calls the read-only validator.
+5. [app/tools/sql_generator.py](app/tools/sql_generator.py) loads [app/data/schema_dictionary.md](app/data/schema_dictionary.md), prompts the configured provider through [app/core/llm.py](app/core/llm.py), extracts SQL, and calls the read-only validator.
 6. [app/tools/db_retriever.py](app/tools/db_retriever.py) rejects unsafe statements, sets PostgreSQL read-only mode and statement timeout, fetches at most 501 rows, masks `customer_unique_id`, and returns at most 500 rows.
 7. If execution fails and retries remain, the graph routes back to SQL generation with the database error; otherwise it routes to synthesis.
-8. If charting is requested and rows exist, [app/tools/chart_generator.py](app/tools/chart_generator.py) asks Groq for matplotlib code and executes it in E2B.
-9. [app/agent/nodes.py](app/agent/nodes.py) builds a synthesis prompt from SQL, row metadata, chart status, and up to 25 rows, then calls Groq.
+8. If charting is requested and rows exist, [app/tools/chart_generator.py](app/tools/chart_generator.py) asks the configured provider for matplotlib code and executes it in a bounded E2B sandbox, unless chart generation is disabled.
+9. [app/agent/nodes.py](app/agent/nodes.py) builds a synthesis prompt from SQL, row metadata, chart status, and up to 25 rows, then calls the configured provider.
 10. [app/api/routes.py](app/api/routes.py) stores non-error state in Qdrant and returns `QueryResponse`; unhandled agent exceptions become HTTP 500 with a fixed detail message.
 
 ### Flow 2: Health check
@@ -258,7 +261,7 @@ The AI layer is an implemented LangGraph workflow, not a multi-agent framework.
 - **Agent/workflow:** [app/agent/graph.py](app/agent/graph.py) compiles `generate_sql`, `execute_sql`, `generate_chart`, and `synthesize`.
 - **State:** [app/agent/state.py](app/agent/state.py) holds the question, SQL, retry count, rows, chart fields, and final answer.
 - **Prompt locations:** SQL and chart prompts are defined in [app/tools/sql_generator.py](app/tools/sql_generator.py) and [app/tools/chart_generator.py](app/tools/chart_generator.py); synthesis prompt text is in [app/agent/nodes.py](app/agent/nodes.py). [app/agent/prompts.py](app/agent/prompts.py) is not used.
-- **Model selection:** [app/core/llm.py](app/core/llm.py) reads `GROQ_MODEL` and constructs `ChatGroq`; temperature and max tokens are supplied by callers.
+- **Model selection:** Groq is the only active local provider. The provider-neutral interface keeps a Bedrock adapter available for future setup, but `BEDROCK_ENABLED=false` disables it; Bedrock is not configured or called during local testing. Provider, timeout, retry, token, quota, cost, and fallback settings are documented in [docs/configuration.md](docs/configuration.md).
 - **Context/memory:** The graph carries state for one invocation. There is no persistent conversational memory.
 - **RAG/embeddings:** No retrieval-augmented schema search is implemented. The SQL generator injects the complete [app/data/schema_dictionary.md](app/data/schema_dictionary.md). Semantic cache embeddings use FastEmbed and Qdrant.
 - **Tool calling:** LangGraph directly calls Python functions; it does not use a generic agent tool registry.
@@ -281,7 +284,7 @@ The schema also defines analytical indexes on order timestamps/status/customer a
 
 Qdrant collection `merchant_query_cache` is a vector cache. It is not a relational migration or source of truth. The collection stores question, SQL, row fields, chart fields, and final answer.
 
-There is no SQLAlchemy ORM model layer or migration framework. The [app/scripts/seed_db.py](app/scripts/seed_db.py) script applies idempotent DDL and appends CSVs only when a table is empty. Transactions are explicit in the seed and read-only query paths. No seed command is registered in [Makefile](Makefile) or [pyproject.toml](pyproject.toml); run [app/scripts/seed_db.py](app/scripts/seed_db.py) directly.
+SQLAlchemy ORM models cover application identity, tenancy, audit, and AI usage data; Alembic migrations version application-database changes. The analytics Olist DDL is still managed by [app/scripts/seed_db.py](app/scripts/seed_db.py), which applies DDL and loads CSVs. Transactions are explicit in the seed and read-only query paths. No seed command is registered in [Makefile](Makefile) or [pyproject.toml](pyproject.toml); run [app/scripts/seed_db.py](app/scripts/seed_db.py) directly.
 
 ## 11. Auth, Tenancy, and Security Boundaries
 
@@ -307,7 +310,9 @@ The complete variable inventory, defaults, required environments, and consumers 
 
 - Python: Poetry declares `^3.10`; [Dockerfile](Dockerfile) uses Python 3.11-slim and mypy targets Python 3.11.
 - Docker: Required for the complete Compose stack.
-- PostgreSQL, Qdrant, Groq, and E2B credentials are required as needed by settings and live integrations.
+- PostgreSQL and Qdrant endpoints, Groq credentials, and `E2B_API_KEY` when chart mode is `e2b` are required as needed. AWS/Bedrock setup is deferred until after local testing; do not add AWS credentials, and Bedrock model/Region settings are not required for local Groq operation.
+
+Before staging uses real-company data, explicitly approve Groq for that data or complete the Bedrock setup and provider approval. Bedrock fallback remains disabled until setup and approval are complete. `.env.example` is not used and must not be recreated; add new local variable names directly to the ignored `.env` and document names only in [docs/configuration.md](docs/configuration.md).
 
 ### Install
 
@@ -446,8 +451,8 @@ GitHub Actions CI/CD and Terraform files contain only comments/placeholders. Dep
 - [app/schemas/api_models.py](app/schemas/api_models.py), [app/agent/prompts.py](app/agent/prompts.py), [app/tools/code_executor.py](app/tools/code_executor.py), and [app/scripts/test_sandbox.py](app/scripts/test_sandbox.py) are placeholder files and are not wired into application behavior.
 - [app/evals/run_evals.py](app/evals/run_evals.py) is a placeholder and [app/evals/golden_dataset.json](app/evals/golden_dataset.json) has no implemented evaluation schema or runner.
 - Authentication, authorization, tenant checks, and application-level rate limits are implemented; production rollout, ingress/WAF configuration, and staging evidence remain open.
-- ORM models, migrations, and queue/worker infrastructure are not present.
-- `.env.example` contains only safe local PR-004 defaults; use [docs/configuration.md](docs/configuration.md) for the full settings inventory.
+- Application ORM models and Alembic migrations are present; queue/worker infrastructure is not.
+- No `.env.example` is maintained; use [docs/configuration.md](docs/configuration.md) for the settings inventory and add local values directly to the ignored `.env`.
 - `GCP_PROJECT_ID` exists in the local `.env` but is not read by repository code.
 - [app/data/schema_dictionary.md](app/data/schema_dictionary.md) is a generated or previously exported file; it may become stale until [app/scripts/export_schema.py](app/scripts/export_schema.py) is run.
 - [app/tests/](app/tests/) is not present in Docker Compose/API runtime because [Dockerfile](Dockerfile) explicitly copies the application package but not tests.

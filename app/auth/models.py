@@ -1,6 +1,7 @@
 import enum
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -10,6 +11,8 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
+    Numeric,
     String,
     Text,
     func,
@@ -237,3 +240,39 @@ class EmailDelivery(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class AIUsageLedger(Base):
+    __tablename__ = "ai_usage_ledger"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUIDString(), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        UUIDString(), ForeignKey("companies.id"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUIDString(), ForeignKey("users.id"), nullable=False)
+    data_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUIDString(), ForeignKey("company_data_sources.id"), nullable=True
+    )
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    operation: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    model: Mapped[str] = mapped_column(String(256), nullable=False)
+    prompt_template_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    prompt_template_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    prompt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    estimated_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 8), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    pricing_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    error_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+Index("ix_ai_usage_ledger_company_created", AIUsageLedger.company_id, AIUsageLedger.created_at)
+Index("ix_ai_usage_ledger_request", AIUsageLedger.request_id)

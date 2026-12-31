@@ -9,7 +9,6 @@ from pydantic import SecretStr
 from app.api.dependencies import set_auth_cookies
 from app.core.config import Settings, settings
 from app.core.database import check_db_health
-from app.core.llm import get_llm, get_resilient_llm
 from app.core.logging import JsonFormatter
 
 
@@ -172,6 +171,51 @@ def test_settings_reject_non_positive_limits(field: str, value: int) -> None:
         )
 
 
+def test_staging_fallback_requires_configured_provider_prices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.main import validate_llm_provider_configuration
+
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", SecretStr("test-key"))
+    monkeypatch.setattr(settings, "LLM_COMPANY_MONTHLY_COST_LIMIT_USD", 10)
+    monkeypatch.setattr(settings, "LLM_GROQ_INPUT_USD_PER_MILLION", 1)
+    monkeypatch.setattr(settings, "LLM_GROQ_OUTPUT_USD_PER_MILLION", 1)
+    monkeypatch.setattr(settings, "LLM_FALLBACK_ENABLED", True)
+    monkeypatch.setattr(settings, "LLM_FALLBACK_PROVIDER", "bedrock")
+    monkeypatch.setattr(settings, "BEDROCK_ENABLED", True)
+    monkeypatch.setattr(settings, "AWS_REGION", "test-region-1")
+    monkeypatch.setattr(settings, "BEDROCK_MODEL_ID", "test-model")
+    monkeypatch.setattr(settings, "LLM_BEDROCK_INPUT_USD_PER_MILLION", 0)
+    monkeypatch.setattr(settings, "LLM_BEDROCK_OUTPUT_USD_PER_MILLION", 0)
+    monkeypatch.setattr(settings, "CHART_GENERATION_MODE", "disabled")
+    monkeypatch.setattr(settings, "LLM_LEDGER_FAIL_CLOSED", True)
+
+    with pytest.raises(RuntimeError, match="Fallback provider input/output pricing"):
+        validate_llm_provider_configuration()
+
+
+def test_groq_configuration_does_not_require_bedrock_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.main import validate_llm_provider_configuration
+
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", SecretStr("test-key"))
+    monkeypatch.setattr(settings, "LLM_COMPANY_MONTHLY_COST_LIMIT_USD", 10)
+    monkeypatch.setattr(settings, "LLM_GROQ_INPUT_USD_PER_MILLION", 1)
+    monkeypatch.setattr(settings, "LLM_GROQ_OUTPUT_USD_PER_MILLION", 1)
+    monkeypatch.setattr(settings, "LLM_FALLBACK_ENABLED", False)
+    monkeypatch.setattr(settings, "LLM_FALLBACK_PROVIDER", "bedrock")
+    monkeypatch.setattr(settings, "BEDROCK_ENABLED", False)
+    monkeypatch.setattr(settings, "BEDROCK_MODEL_ID", None)
+    monkeypatch.setattr(settings, "AWS_REGION", None)
+    monkeypatch.setattr(settings, "CHART_GENERATION_MODE", "disabled")
+    monkeypatch.setattr(settings, "LLM_LEDGER_FAIL_CLOSED", True)
+
+    validate_llm_provider_configuration()
+
+
 def test_docker_runtime_database_urls_keep_container_host_alias() -> None:
     cfg = Settings(
         ENVIRONMENT="docker",
@@ -227,10 +271,22 @@ async def test_check_db_health_failure() -> None:
     assert await check_db_health(mock_engine) is False
 
 
-def test_get_llm_initializes_chat_groq() -> None:
-    llm = get_llm(temperature=0.0, max_tokens=1024)
-    assert llm.model_name == "openai/gpt-oss-20b"
-    assert llm.temperature == pytest.approx(0.0, abs=1e-7)
+@pytest.mark.parametrize("provider", ["groq", "bedrock"])
+def test_settings_accept_supported_llm_providers(provider: str) -> None:
+    cfg = Settings(_env_file=None, LLM_PROVIDER=provider)
+    assert cfg.LLM_PROVIDER == provider
 
-    resilient = get_resilient_llm()
-    assert resilient is not None
+
+@pytest.mark.parametrize("provider", ["unknown", ""])
+def test_settings_reject_unsupported_llm_providers(provider: str) -> None:
+    with pytest.raises(ValueError, match="LLM provider"):
+        Settings(_env_file=None, LLM_PROVIDER=provider)
+
+
+def test_settings_bound_llm_timeout_and_token_caps() -> None:
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, LLM_REQUEST_TIMEOUT_SECONDS=0)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, QUERY_DEADLINE_SECONDS=301)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, LLM_MAX_OUTPUT_TOKENS=8193)

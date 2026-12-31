@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.core.config import settings
 from app.tools.chart_generator import (
     execute_chart_in_sandbox,
     extract_python_code,
@@ -57,7 +58,15 @@ async def test_execute_chart_in_sandbox_returns_base64_png() -> None:
     assert result.error is None
     assert result.image_base64 == "iVBORw0KGgoAAAANSUhEUg=="
     assert result.stdout == "Chart generated"
-    factory.assert_called_once_with(api_key="test-e2b-key")
+    assert mock_sandbox.kill.call_args.kwargs["request_timeout"] == (
+        settings.E2B_TERMINATION_TIMEOUT_SECONDS
+    )
+    factory.assert_called_once_with(
+        api_key="test-e2b-key",
+        timeout=settings.E2B_TIMEOUT_SECONDS,
+        request_timeout=settings.E2B_TIMEOUT_SECONDS,
+        allow_internet_access=False,
+    )
 
 
 @pytest.mark.asyncio
@@ -78,9 +87,8 @@ async def test_execute_chart_in_sandbox_captures_runtime_error() -> None:
         api_key="test-e2b-key",
         sandbox_factory=MagicMock(return_value=mock_sandbox),
     )
-
     assert result.image_base64 is None
-    assert result.error == "KeyError: 'missing_col'"
+    assert result.error == "chart_failed"
 
 
 @pytest.mark.asyncio

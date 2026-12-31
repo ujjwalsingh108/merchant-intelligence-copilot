@@ -27,6 +27,68 @@ from app.core.rate_limit import RedisRateLimiter
 logger = get_logger(__name__)
 
 
+def validate_llm_provider_configuration() -> None:
+    if settings.LLM_PROVIDER == "groq" and settings.GROQ_API_KEY is None:
+        raise RuntimeError("GROQ_API_KEY is required when LLM_PROVIDER=groq")
+    if settings.LLM_PROVIDER == "bedrock" and (
+        not settings.BEDROCK_ENABLED or not settings.AWS_REGION or not settings.BEDROCK_MODEL_ID
+    ):
+        raise RuntimeError(
+            "BEDROCK_ENABLED, AWS_REGION, and BEDROCK_MODEL_ID are required when "
+            "LLM_PROVIDER=bedrock"
+        )
+    if settings.LLM_COMPANY_MONTHLY_COST_LIMIT_USD <= 0:
+        raise RuntimeError("LLM_COMPANY_MONTHLY_COST_LIMIT_USD must be explicitly positive")
+    active_prices = (
+        (
+            settings.LLM_GROQ_INPUT_USD_PER_MILLION,
+            settings.LLM_GROQ_OUTPUT_USD_PER_MILLION,
+        )
+        if settings.LLM_PROVIDER == "groq"
+        else (
+            settings.LLM_BEDROCK_INPUT_USD_PER_MILLION,
+            settings.LLM_BEDROCK_OUTPUT_USD_PER_MILLION,
+        )
+    )
+    if any(price <= 0 for price in active_prices):
+        raise RuntimeError("Active provider input/output pricing must be explicitly configured")
+    if settings.LLM_FALLBACK_ENABLED and (
+        not settings.LLM_FALLBACK_PROVIDER
+        or settings.LLM_FALLBACK_PROVIDER == settings.LLM_PROVIDER
+    ):
+        raise RuntimeError(
+            "An enabled LLM fallback requires a distinct configured fallback provider"
+        )
+    if settings.LLM_FALLBACK_ENABLED:
+        if settings.LLM_FALLBACK_PROVIDER == "groq" and settings.GROQ_API_KEY is None:
+            raise RuntimeError("GROQ_API_KEY is required for a Groq fallback")
+        if settings.LLM_FALLBACK_PROVIDER == "bedrock" and (
+            not settings.BEDROCK_ENABLED or not settings.AWS_REGION or not settings.BEDROCK_MODEL_ID
+        ):
+            raise RuntimeError(
+                "BEDROCK_ENABLED, AWS_REGION, and BEDROCK_MODEL_ID are required for Bedrock fallback"
+            )
+        fallback_prices = (
+            (
+                settings.LLM_GROQ_INPUT_USD_PER_MILLION,
+                settings.LLM_GROQ_OUTPUT_USD_PER_MILLION,
+            )
+            if settings.LLM_FALLBACK_PROVIDER == "groq"
+            else (
+                settings.LLM_BEDROCK_INPUT_USD_PER_MILLION,
+                settings.LLM_BEDROCK_OUTPUT_USD_PER_MILLION,
+            )
+        )
+        if any(price <= 0 for price in fallback_prices):
+            raise RuntimeError(
+                "Fallback provider input/output pricing must be explicitly configured"
+            )
+    if settings.CHART_GENERATION_MODE == "e2b" and settings.E2B_API_KEY is None:
+        raise RuntimeError("E2B_API_KEY is required when CHART_GENERATION_MODE=e2b")
+    if not settings.LLM_LEDGER_FAIL_CLOSED:
+        raise RuntimeError("LLM_LEDGER_FAIL_CLOSED=true is required outside local development")
+
+
 def _is_local_host(host: str) -> bool:
     normalized = host.rstrip(".").lower()
     if normalized in {"localhost", "test", "testserver"} or normalized.endswith(".localhost"):
@@ -119,6 +181,7 @@ def validate_auth_startup() -> None:
             raise RuntimeError(
                 "A verified Resend sender EMAIL_FROM is required outside local development"
             )
+        validate_llm_provider_configuration()
 
 
 async def unhandled_exception_handler(request: Request, _exc: Exception) -> JSONResponse:

@@ -4,44 +4,44 @@
 
 | Gate | Status | Evidence | Main Blockers |
 |---|---|---|---|
-| Local Development | Green for code baseline | Groq is the verified local model integration, and local Docker/pytest tooling exists. | Provider abstraction and provider-neutral tests are still missing. |
-| Internal Staging | Red | Docker and unit tests exist, but AWS deployment, secrets, tenancy, provider controls, CI/CD, and synthetic test isolation are missing. | PR-001, PR-005, PR-007, PR-008, PR-009, PR-010, PR-024 |
-| Customer UAT Staging | Red | Local Docker application/analytics DB separation, non-owner runtime roles, tenant RLS, role matrix, auth flows, and two-company cache isolation are verified. Customer UAT still lacks an equivalent staging deployment, customer-source provisioning, and the remaining Bedrock/UAT gates. | PR-003, PR-011, PR-027, PR-010, PR-029 |
-| Ready for Production | Red | SQL guardrails, read-only execution, PII masking, JSON logging, and 102 passing tests are verified. Bedrock is not evaluated or implemented, and production AWS controls are absent. | PR-001, PR-003, PR-005, PR-006, PR-008, PR-009, PR-010, PR-029 |
-| Ready for First Real Company | Red | Company identity and local tenant isolation are implemented, but customer data-source onboarding, lifecycle, export/deletion, support operations, and the Bedrock provider decision remain incomplete. | PR-002, PR-003, PR-011, PR-015, PR-027, PR-029 |
-| Ready to Scale to Many Companies | Red | A local tenant design exists, but queue/worker scaling, Bedrock quota model, analytics partitioning, and capacity testing are not implemented or verified. | PR-003, PR-016, PR-019, PR-029 |
+| Local Development | Verified for PR-005 local acceptance scope | Groq is active; Bedrock and provider fallback are disabled. Full pytest, targeted provider/Redis tests, local API readiness, and the usage-ledger migration/RLS were verified. | No remaining local PR-005 blocker. External provider/account approval and staging deployment remain separate gates. |
+| Internal Staging | Red | Docker and unit tests exist, but AWS deployment, secrets, provider-account validation, CI/CD, and synthetic test isolation are missing. | PR-001, PR-005, PR-007, PR-008, PR-009, PR-010, PR-024 |
+| Customer UAT Staging | Red | Local Docker application/analytics DB separation, non-owner runtime roles, tenant RLS, role matrix, auth flows, and two-company cache isolation are verified. Customer UAT still lacks an equivalent staging deployment, customer-source provisioning, and an explicit provider approval for customer data. | PR-003, PR-011, PR-027, PR-010, PR-029 |
+| Ready for Production | Red | SQL guardrails, read-only execution, PII masking, provider adapters, and local tests are implemented. Staging deployment, provider evaluation, production AWS controls, and rollback evidence are absent. | PR-001, PR-003, PR-005, PR-006, PR-008, PR-009, PR-010, PR-029 |
+| Ready for First Real Company | Red | Company identity and local tenant isolation are implemented, but customer data-source onboarding, lifecycle, export/deletion, support operations, and an explicit provider approval for customer data remain incomplete. | PR-002, PR-003, PR-011, PR-015, PR-027, PR-029 |
+| Ready to Scale to Many Companies | Red | A local tenant design and company quota controls exist, but queue/worker scaling, provider-account quota verification, analytics partitioning, and capacity testing are not implemented or verified. | PR-003, PR-016, PR-019, PR-029 |
 
 ## 2. Provider and Deployment Strategy
 
 ### Local development
 
-- **Verified current state:** Groq is constructed in `app/core/llm.py:9-24` and is used by the SQL, chart, and synthesis call paths. It remains the default local development provider.
-- **Proposed future design:** LangGraph nodes should depend on an internal provider-neutral LLM interface/factory. The factory should support separate SQL-generation and synthesis models and preserve Groq only as a selected implementation.
-- Local development may continue without an AWS account or Bedrock setup. The provider abstraction must validate only settings required by `LLM_PROVIDER=groq`; no Bedrock API key or AWS credentials should be required locally.
+- **Verified current state:** Groq is the only active local LLM provider. The provider-neutral contract keeps Groq and Bedrock adapters behind one interface; `BEDROCK_ENABLED=false` disables Bedrock. The local ledger migration is at `20261231_0003`, its company RLS policy and runtime INSERT grant are verified, deployed API liveness/readiness returned 200/`ok`, and the container reports Groq active with Bedrock/fallback disabled. The full pytest suite passed 174 tests; provider tests use mocks.
+- **Bedrock setup is deferred until after local testing.** Do not set up AWS accounts, IAM, model access, region, quotas, or billing; do not add AWS keys; and do not call live Bedrock for PR-005 local acceptance.
+- **No remaining local PR-005 blocker is identified within this acceptance scope.** No live Groq, Bedrock, E2B, Resend, or email-provider calls were made for these tests/checks. This does not prove live provider account behavior or customer-data approval.
 - Groq behavior must not leak into the LangGraph nodes or API error model.
 
 ### Internal staging
 
 - Internal staging is an access-restricted synthetic-data environment using Olist fixtures or synthetic test-company data.
 - Groq may be used temporarily to test application logic and deployment mechanics, but this does not prove Bedrock production quality, latency, cost, quota, Region, or legal/compliance suitability.
-- A limited Bedrock spike may run in internal staging or a development AWS account with synthetic data only.
+- Only after local testing, a Bedrock spike may be considered in an approved account with synthetic data; it is not required to accept PR-005 locally.
 
 ### Customer UAT staging
 
 - Customer UAT must use the same provider, model family, model configuration, prompt version, and data-processing path planned for production.
-- If Bedrock is selected for production, customer UAT must use Bedrock. Real or realistic customer data must not be sent to a provider that has not passed the provider decision gate.
+- Before real-company staging data is used, provider approval must be explicit: either complete Bedrock setup and approve it, or explicitly approve Groq for that data. Customer UAT must use the approved provider/configuration.
 - Customer UAT requires auth, tenancy, auditability, cache isolation, and the customer data ingestion controls listed in PR-027.
 
 ### Production and first real company
 
-- Amazon Bedrock is the target production model provider, subject to the documented Bedrock spike go/no-go gate.
+- Production provider selection remains a Product Decision Required. Bedrock may be selected only after setup and its go/no-go approval; Groq requires explicit approval for real-company data.
 - Exact Bedrock model or inference-profile IDs must be pinned per environment. No model or provider switch may be silent.
 - Model/prompt/guardrail changes require evaluation and regression testing before promotion.
 - Groq and Bedrock must not silently fallback to one another for real company data. A fallback provider or model requires an explicit approved accuracy, cost, Region, residency, and customer-terms decision.
 
 ### Scale
 
-- Start with Bedrock on-demand inference.
+- If Bedrock is selected after the provider decision, evaluate on-demand inference first.
 - Provisioned throughput is not required initially and is not recommended for the pilot.
 - Revisit provisioned throughput only when measured traffic, quotas, latency, and unit economics justify it.
 
@@ -79,27 +79,27 @@
 - Bedrock AgentCore Runtime migration, Bedrock Agents, Bedrock Knowledge Bases, Bedrock embeddings migration, and provisioned throughput are not required for the pilot.
 - LangGraph remains inside the FastAPI service for the pilot. Bedrock AgentCore may later support long-running isolated agent sessions or independently scaled agents.
 
-## 4. Bedrock-Ready Development Requirements
+## 4. Provider Implementation and Remaining Requirements
 
-These are proposed requirements during pilot development; they are not evidence of existing Bedrock readiness.
+The provider-neutral call path and provider adapters are implemented; the following records distinguish that code from provider/account acceptance:
 
-1. LangGraph nodes must use an internal LLM interface/factory, not direct `ChatGroq`; support separate SQL-generation and synthesis models.
-2. Proposed settings include `LLM_PROVIDER`, `AWS_REGION`, `BEDROCK_SQL_MODEL_ID`, `BEDROCK_SYNTHESIS_MODEL_ID`, `BEDROCK_GUARDRAIL_ID`, `BEDROCK_GUARDRAIL_VERSION`, `LLM_TIMEOUT_SECONDS`, `LLM_MAX_OUTPUT_TOKENS`, and `LLM_TEMPERATURE`. These names are proposed, not verified existing settings.
-3. Configuration validation must require only settings needed by the selected provider.
-4. `ChatBedrockConverse` from the AWS LangChain integration is a candidate implementation. Package/API compatibility must be verified at implementation time; it is not currently installed or implemented.
-5. Prompts must be provider-neutral and versioned; prompt and model changes trigger evaluation.
-6. Every model call must record provider, model ID, prompt version, input/output tokens, latency, status, and error category; after auth/tenancy exists, include request, user, and company IDs and a per-company ledger.
-7. Provider exceptions must map to stable categories: Throttled, Timeout, Model unavailable, Access denied, Quota exhausted, Invalid model output, and Provider unavailable. Groq/Bedrock exceptions must not leak through the API.
-8. Add provider timeouts, safe exponential-backoff retry with jitter, output-token caps, per-user/per-company quotas, and Bedrock RPM/TPM quota verification.
-9. Build a golden text-to-SQL/synthesis evaluation harness measuring valid SQL, execution/result correctness, unsafe SQL rejection, cross-tenant leakage, latency, tokens, and cost. Cross-tenant leakage tolerance is zero; other thresholds are approval decisions.
-10. Mock both Groq and Bedrock; test success, throttling, timeout, access denied, malformed output, invalid SQL, and synthesis failure. Live Bedrock tests use synthetic data and must not run on every pull request.
-11. Tenant context must be established before prompt construction, cache lookup, SQL execution, charting, and synthesis. SQL prompts receive only the question and approved schema context; synthesis receives necessary masked/aggregated rows; charting receives minimum required data.
-12. Keep FastEmbed initially. Bedrock embeddings are later work and require reindexing and cache evaluation. Tenant-scoped cache isolation is required before first company use; row caching should be avoided for the pilot unless isolation, TTL, invalidation, and deletion are proven.
-13. E2B remains an external data processor if retained. Deterministic Plotly or Vega-Lite chart-spec generation is preferred. If E2B remains, document data sent, timeout, cost, secrets, and failure behavior.
+1. `app/core/llm.py` defines the provider contract and Groq/Bedrock Converse adapters. SQL, chart, and synthesis calls use the shared interface. Separate per-operation model selection is not implemented.
+2. Implemented settings are `LLM_PROVIDER`, `LLM_FALLBACK_ENABLED`, `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_ALLOW_REAL_COMPANY`, `BEDROCK_ENABLED`, `BEDROCK_MODEL_ID`, `AWS_REGION`, `LLM_REQUEST_TIMEOUT_SECONDS`, `QUERY_DEADLINE_SECONDS`, token/retry/quota limits, provider pricing, and chart/cache controls. Bedrock model/Region settings are optional while Groq is active and Bedrock is disabled. `BEDROCK_SQL_MODEL_ID`, `BEDROCK_SYNTHESIS_MODEL_ID`, and guardrail ID/version settings are not implemented.
+3. Startup validation requires the active provider's key; Bedrock also requires `BEDROCK_ENABLED=true`, model, and Region. Enabled fallbacks require their provider configuration and prices. Staging/production requires positive active-provider prices and a positive monthly company ceiling.
+4. Bedrock uses boto3 Converse and the AWS SDK default credential chain. AWS account/IAM/model/Region access remains unverified; no live provider call has been run as part of this code change.
+5. Prompt text remains in source constants. Calls record a prompt template ID/version and hash, but prompt storage/version management and model-change evaluation gates are not implemented.
+6. The AI usage ledger records provider/model, request ID, prompt metadata, token counts, configured cost, latency, status, and error category under company RLS. Provider-generated request IDs are extracted but are not persisted.
+7. Stable provider categories and neutral API errors are implemented. Staging behavior for provider throttling, auth denial, quota exhaustion, timeout, malformed output, and outage still needs fault-injection verification.
+8. Bounded request timeouts/retries, output-token caps, company RPM/TPM/daily-token/monthly-cost/concurrency reservations, and Redis cost reconciliation are implemented. Per-user quotas and account-side Bedrock RPM/TPM approval are not verified.
+9. A golden SQL/synthesis evaluation harness is still missing; the required quality, leakage, latency, token, and cost acceptance thresholds remain product decisions.
+10. Mock-provider tests cover provider success, errors/retry, token limits, and fallback. A full Bedrock error matrix and deployed-provider tests remain outstanding and must use synthetic data.
+11. Tenant context reaches provider requests before SQL generation and synthesis; unit tests exist, but data-minimization and cross-company isolation require staging validation.
+12. FastEmbed and Qdrant remain in use. Cache queries and payloads check company/data-source/schema context and have configured timeouts and fail-open controls; retention/deletion and cross-company staging verification remain open.
+13. E2B remains the chart execution service. Request/execution/termination bounds and network-disabled sandbox configuration are implemented; deterministic chart-spec generation, provider cost evidence, and external processor approval remain open.
 
-## 5. Bedrock Spike and Go/No-Go Gate
+## 5. Deferred Bedrock Spike and Go/No-Go Gate
 
-The spike must run before customer UAT or production provider freeze.
+This work is deferred until after local testing and is not a PR-005 local acceptance blocker. Before staging uses real-company data or production provider freeze, explicitly approve one path: complete Bedrock setup and its go/no-go gate, or approve Groq for that data.
 
 - Development or staging AWS account setup and an agreed budget alert.
 - IAM Identity Center or SSO for local spike access; no long-lived AWS access keys in `.env`.
@@ -129,19 +129,19 @@ The spike must run before customer UAT or production provider freeze.
 | Item | Count | Evidence |
 |---|---:|---|
 | Repository files excluding `.venv`, caches, `.git`, build, dist, coverage, node_modules | 67 | Root and `app/` inventory |
-| Python source files under `app/` | 47 | `app/**/*.py` |
+| Python source files under `app/` | 60 | `app/**/*.py` |
 | API routes | 16 | `app/api/routes.py`, `app/auth/routes.py` |
 | API controllers/router modules | 2 | `app/api/routes.py`, `app/auth/routes.py` |
 | Backend services/tools | 5 implemented tools | `app/tools/semantic_cache.py`, `app/tools/sql_generator.py`, `app/tools/db_retriever.py`, `app/tools/chart_generator.py`, plus `app/core/llm.py` |
 | Agent/workflow modules | 1 compiled LangGraph workflow with 4 nodes | `app/agent/graph.py:15-38` |
 | Agent nodes | 4 | `generate_sql`, `execute_sql`, `generate_chart`, `synthesize` in `app/agent/graph.py:20-23` |
 | Olist analytics tables | 8 | `app/data/olist_schema.sql:3-67` |
-| Minimum application auth tables | 7 | `app/auth/models.py`; companies, users, memberships, auth_sessions, auth_action_tokens, audit_events, email_deliveries |
-| Database migrations | 1 Alembic initial auth migration; Olist DDL remains separate | `alembic/versions/20261230_0001_auth_prerequisites.py`, `app/scripts/seed_db.py:41-49` |
+| Minimum application/auth/usage tables | 8 | `app/auth/models.py`; companies, users, memberships, auth_sessions, auth_action_tokens, audit_events, email_deliveries, ai_usage_ledger |
+| Database migrations | 3 Alembic migrations; Olist DDL remains separate | `alembic/versions/`, `app/scripts/seed_db.py:41-49` |
 | Queues/workers/scheduled jobs | 0 | No queue, Celery, RQ, APScheduler, cron, or worker implementation found in `app/` |
 | Frontend pages/components | 0 | No frontend package or UI source found |
-| Test files | 9 | Existing 7 test modules plus `test_auth.py` and `test_email_adapter.py` |
-| Automated tests | 46 passing | Direct `pytest -q` verification: 46 passed |
+| Test files | 16 | `app/tests/test_*.py` |
+| Automated tests | 169 passing | Direct `pytest -q` verification after PR-005 changes |
 | Config files | 7 core/config/deploy manifests | `pyproject.toml`, `Makefile`, `Dockerfile`, `docker-compose.yml`, 4 Terraform files |
 | CI/CD workflow files | 2 placeholder workflows | `.github/workflows/ci.yml:1`, `.github/workflows/deploy.yml:1` |
 | Terraform files | 4 placeholders | `app/infra/*.tf` |
@@ -165,7 +165,7 @@ The spike must run before customer UAT or production provider freeze.
 |---|---:|---|
 | Verified in Code | 34 | Core API, graph, read-only SQL, PII masking, cache, charting, Docker, seed data, tests, and JSON logging. |
 | Contradicted by Code | 1 | README claims Docker Compose starts PostgreSQL, pgAdmin, Qdrant, and API; this is true, but README also describes `make seed` as available in one deployment context while `Makefile:1-17` has no seed target. |
-| Not Found in Code / Partial | 8 | Production-grade external integrations/operations, frontend, migrations, queues, working CI/CD/IaC, and evaluation runner; in-code auth, tenant checks, Redis rate limits, and a minimal PR-004 `.env.example` are present but still require staging/deployment verification. |
+| Not Found in Code / Partial | 8 | Production-grade external operations, frontend, queues, working CI/CD/IaC, and evaluation runner; provider adapters and an AI usage ledger are implemented but still require staging/deployment verification. |
 
 ### Step 1: README claims and code verification
 
@@ -178,7 +178,7 @@ The spike must run before customer UAT or production provider freeze.
 | API is for developers/BI users and no browser UI exists | Verified | No frontend source found; README and `app/api/routes.py:15-26` |
 | Authentication, authorization, tenant checks, and application rate limiting exist; queue/workers do not | Verified in part | `app/auth/routes.py`, `app/api/dependencies.py`, `app/core/rate_limit.py`, `app/core/http_middleware.py`; no queue/worker imports |
 | LangGraph `StateGraph` workflow | Verified | `app/agent/graph.py:15-38` |
-| Groq through `ChatGroq` | Verified | `app/core/llm.py:9-24` |
+| Provider-neutral Groq and Bedrock adapters | Groq active locally; Bedrock adapter disabled by default and setup deferred | `app/core/llm.py`, `app/core/config.py`, `app/tests/test_llm.py` |
 | PostgreSQL and async/sync SQLAlchemy access | Verified | `app/core/database.py:12-35`, `app/core/config.py:28-46` |
 | Docker multi-stage and Compose | Verified | `Dockerfile:1-35`, `docker-compose.yml:1-58` |
 | Ruff and mypy configuration | Verified | `pyproject.toml:48-56`; direct Ruff/mypy passed |
@@ -193,7 +193,7 @@ The spike must run before customer UAT or production provider freeze.
 | Standard FastAPI 422 validation and fixed 500 detail | Verified | `app/api/schemas.py:12-29`, `app/api/routes.py:49-57` |
 | JSON stdout logs | Verified | `app/core/logging.py:8-28` |
 | No secret-redaction function | Verified | `app/core/logging.py:8-16` |
-| `.env.example` contains safe PR-004 local defaults only | Verified | `.env.example`, `docs/configuration.md` |
+| Local settings are documented without a tracked `.env.example` | Verified | `.gitignore`, `docs/configuration.md` |
 | `GCP_PROJECT_ID` is not read by code | Verified legacy local variable | Search found no application reference outside `.env`; it is not an AWS deployment target |
 | Schema dictionary may be stale | Verified | `SCHEMA_DICT_PATH` loads committed file; `app/tools/sql_generator.py:7-33` |
 | Docker image excludes tests | Verified | `Dockerfile:12,19-21` copies `app/` but README claim is about repository testing; runtime does include `app/tests` because `COPY app ./app` copies it |
@@ -342,30 +342,36 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-005 Bound external AI and integration calls
 - Priority and Gate: P0; Internal Staging
-- Current state: Groq retry is configured, but no request timeout, per-company token/cost limit, E2B timeout, or guaranteed fallback policy is visible. Qdrant lookup/store fail open.
-- Evidence: `app/core/llm.py:17-24`, `app/tools/chart_generator.py:101-114`, `app/tools/semantic_cache.py:66-123`
-- Gap: Provider, chart, and cache integrations need separate timeouts, failure taxonomies, retry policy, quota, and cost controls.
-- Step by step tasks to complete it:
-  1. Implement a provider-neutral LLM interface and Bedrock/Groq candidates; record provider/model/prompt/token/latency/status.
-  2. Add stable provider error categories and provider-neutral API errors.
-  3. Add provider timeouts, safe retry/backoff/jitter, token caps, RPM/TPM quota, and per-company ledger.
-  4. Add E2B timeout, cost/secret handling, and preferably deterministic chart-spec generation.
-  5. Add Qdrant/cache timeouts and tenant-scoped fail-open/fail-closed policy.
-  6. Add explicit approved fallback behavior; never silently switch provider for real-company data.
+- Current state: Groq is the only active local provider. The provider-neutral interface, disabled-by-default Bedrock adapter, bounded retries/timeouts, token limits, per-company Redis quota reservations, AI usage ledger, explicit fallback policy, bounded E2B execution, and Qdrant/embedding timeouts are implemented. `BEDROCK_ENABLED=false`; Bedrock cannot be called or used as fallback until explicitly enabled after setup and approval. Local migration `20261231_0003`, ledger RLS/policy/runtime grant, API liveness/readiness, provider controls, and the 174-test full suite have been verified.
+- Evidence: `app/core/llm.py`, `app/core/llm_quota.py`, `app/auth/models.py`, `alembic/versions/20261231_0003_ai_usage_ledger.py`, `app/tools/chart_generator.py`, `app/tools/semantic_cache.py`, `app/tests/test_llm.py`
+- Gap: Actual staging Redis/database grants, approved live provider behavior, and staging outage/latency behavior remain deployment gates.
+- **1. PR-005 local blockers**
+  - None remain for the defined local acceptance scope. Verification: Groq success/error/timeout and disabled-Bedrock/no-fallback tests; focused provider tests (20 passed); Redis quota integration tests (3 passed); full pytest (174 passed); Ruff and focused mypy passed; Compose configuration passed.
+  - Local application migration `20261231_0003` is current; ledger schema columns, RLS/FORCE RLS, company policy, and runtime INSERT grant are verified. Deployed local API liveness/readiness returned 200/`ok`.
+  - Tests/checks made no live Groq, Bedrock, E2B, Resend, or email-provider calls.
+- **2. Deferred Bedrock setup after local testing**
+  1. Only after local testing, decide whether to provision AWS account/IAM, model access, region, quotas, and billing.
+  2. If Bedrock is approved, configure it explicitly and evaluate the provider using synthetic data; keep fallback disabled until setup and approval are complete.
+- **3. Staging/production deployment tasks**
+  1. Verify isolated Redis/PostgreSQL services, runtime-role grants and ledger RLS, secret injection, provider approval, and fault behavior in staging.
+  2. Approve model/provider, data handling, quotas, pricing, budgets, and quality criteria before using real-company data.
+- **4. Deterministic-chart and circuit-breaker follow-ups**
+  1. Deterministic chart-spec generation is not implemented; evaluate it separately from local provider acceptance.
+  2. A circuit breaker is not implemented; decide whether it is needed from synthetic staging fault and latency evidence.
 - Files or folders to create or change: `app/core/llm.py`, chart/cache modules, configuration, tests.
-- Acceptance criteria: Calls end within configured limits, fallback produces an explicit non-success result, no chart/E2B failure becomes an unbounded outage, and quota denial is testable.
-- Verification method: Inject timeout/provider/quota failures and assert bounded responses and audit records.
+- Acceptance criteria: Staging calls remain within configured deadlines; provider failures map to stable API errors; quota reservations reconcile in micros; unauthorized fallback is denied; tenant usage records are RLS-protected; E2B cleanup is bounded; cache policy matches the configured mode.
+- Verification method: Unit suite, Redis/PostgreSQL integration tests, disposable migration checks, and synthetic-data staging fault-injection/evaluation run.
 - Depends on: PR-007
 - Blocks real customers: Yes — provider outage or cost runaway affects availability and billing.
 
 ### PR-006 Add migrations, backup, and restore
 - Priority and Gate: P0; Internal Staging
-- Current state: DDL has no migration framework or rollback. The seed script applies DDL in one transaction and can truncate tables with `--reset`.
-- Evidence: `app/data/olist_schema.sql:1-67`, `app/scripts/seed_db.py:41-49,79-112`
-- Gap: There is no versioned migration, rollback, backup, restore, or production seed policy.
+- Current state: Alembic versions application-database changes and includes downgrade functions; Olist analytics DDL remains in the seed script. No backup/restore or production seed policy is verified.
+- Evidence: `alembic/versions/20261230_0001_auth_prerequisites.py`, `alembic/versions/20261231_0002_tenant_isolation.py`, `alembic/versions/20261231_0003_ai_usage_ledger.py`, `app/data/olist_schema.sql:1-67`, `app/scripts/seed_db.py:41-49,79-112`
+- Gap: Validate migration upgrade/downgrade behavior and provide tested backup, restore, and production seed controls.
 - Step by step tasks to complete it:
-  1. Adopt Alembic or an equivalent migration runner.
-  2. Convert DDL and future changes to versioned forward/rollback migrations.
+  1. Run all existing application migrations upgrade/downgrade/upgrade on a disposable PostgreSQL database.
+  2. Decide whether analytics Olist DDL must move to versioned migrations; retain clear separation from CSV seed loading.
   3. Use expand-and-contract migrations for production schema changes.
   4. Run migrations as a controlled one-off ECS task or equivalent deployment step.
   5. Target Amazon RDS with automated backups, point-in-time recovery, Multi-AZ for production, and deletion protection.
@@ -379,8 +385,8 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-007 Separate environments and document configuration
 - Priority and Gate: P0; Staging
-- Current state: Settings support `.env` and environment variables. `.env.example` contains only safe PR-004 local defaults, not the complete runtime/admin database or staging configuration contract. Compose defaults API docs off and startup rejects docs enabled in staging/production.
-- Evidence: `app/core/config.py`, `app/main.py`, `docker-compose.yml`, `.env.example`, `docs/configuration.md`
+- Current state: Settings support `.env` and environment variables. Local values are added directly to the ignored `.env`; the tracked `.env.example` has been removed. Compose defaults API docs off and startup rejects docs enabled in staging/production.
+- Evidence: `app/core/config.py`, `app/main.py`, `docker-compose.yml`, `.gitignore`, `docs/configuration.md`
 - Gap: A clean environment cannot be provisioned without discovery and the same data/config assumptions can leak across environments.
 - Step by step tasks to complete it:
   1. Document required setting names and defaults; add local values directly to the ignored `.env` and use the deployment secret store outside local development.
@@ -628,8 +634,8 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-021 Complete setup and operational documentation
 - Priority and Gate: P1; Staging
-- Current state: README and configuration/auth/tenant docs exist. `.env.example` covers only PR-004 local defaults; seed Make target, complete CI/CD, operator/onboarding runbooks, and deployment-specific API documentation remain incomplete or absent.
-- Evidence: `Makefile:1-17` has no seed target; `.env.example` contains only PR-004 settings; configuration docs are in `docs/configuration.md`.
+- Current state: README and configuration/auth/tenant docs exist and now document provider/quota/cache settings. A seed Make target, complete CI/CD, operator/onboarding runbooks, and deployment-specific API documentation remain incomplete or absent.
+- Evidence: `Makefile:1-17` has no seed target; provider configuration is documented in `docs/configuration.md`.
 - Gap: A clean operator cannot provision, document, diagnose, or onboard reliably.
 - Step by step tasks to complete it:
   1. Generate API OpenAPI documentation and add auth/error examples.
@@ -758,15 +764,15 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-029 Bedrock model selection, quota, and unit economics
 - Priority and Gate: P0; Before Customer UAT
-- Current state: Groq is the only implemented model provider. No Bedrock model, inference profile, Region, quota, guardrail, or unit-cost decision is made.
-- Evidence: `app/core/llm.py:9-24`, `app/core/config.py:12-16`, `pyproject.toml:20-24`
-- Gap: The Bedrock spike and provider decision record are missing.
+- Current state: Bedrock Converse adapter, model/Region settings, provider quota accounting, and configured unit pricing are implemented. No account-verified model/inference profile, Region, quota, guardrail, quality result, or provider decision is verified.
+- Evidence: `app/core/llm.py`, `app/core/llm_quota.py`, `app/core/config.py`, `app/main.py`, `app/tests/test_llm.py`
+- Gap: Complete the Bedrock spike and make a provider decision from account, quality, cost, data-handling, and customer-terms evidence.
 - Step by step tasks to complete it:
   1. Record candidate Bedrock models and exact account-verified model/inference-profile IDs.
   2. Verify Region, data residency, India geographic inference, and cross-Region inference implications.
-  3. Verify IAM, requests-per-minute, tokens-per-minute, guardrail behavior, and application inference profiles.
+  3. Verify IAM, provider quotas, guardrail behavior, and application inference profiles.
   4. Compare Groq and Bedrock SQL/synthesis quality, latency, token usage, and cost per successful query.
-  5. Set budget alerts and a per-company token/cost ledger; decide on-demand versus provisioned throughput.
+  5. Configure budget alerts and confirm ledger/quota accounting in staging; decide on-demand versus provisioned throughput.
   6. Record Go, No-go, or Conditional go and expiry/owner details.
 - Files or folders to create or change: Future provider configuration, evaluation reports, budget/CloudWatch config, provider decision record.
 - Acceptance criteria: Mandatory approved thresholds are documented and met, provider and Region/legal approval are recorded, and no silent provider switch exists.
@@ -845,10 +851,10 @@ The spike must run before customer UAT or production provider freeze.
 
 ### Phase 5: Customer UAT staging
 - Requirement IDs: PR-027 -> PR-029 -> PR-013 -> PR-028 -> PR-020 -> PR-015
-- Entry criteria: Internal staging gate passes; Bedrock provider gate passes or an explicit approved fallback is recorded.
+- Entry criteria: Internal staging gate passes; provider approval for real-company data is explicit—complete Bedrock setup and approve it, or explicitly approve Groq for that data.
 - Exit criteria:
   - Auth/tenancy/audit/provider parity/data controls pass.
-  - Customer UAT uses Bedrock if it is the selected production provider.
+  - Customer UAT uses the explicitly approved provider; if Bedrock is selected, it must be configured and approved before use.
   - Domain, email, export/deletion, legal, and support conditions are ready.
 
 ### Phase 6: Production hardening and deployment
@@ -889,9 +895,9 @@ The spike must run before customer UAT or production provider freeze.
 
 ## 13. Customer UAT Gate Checklist
 
-- [ ] The Bedrock spike record has Go or approved Conditional go; No-go has an explicit provider decision.
-- [ ] Customer UAT uses the same provider/model/inference profile/prompt/guardrail configuration planned for production.
-- [ ] No real or realistic customer data is sent to Groq or another unapproved provider.
+- [ ] Provider approval for customer data is explicit: Bedrock setup/go decision is complete, or Groq is expressly approved for that data.
+- [ ] Customer UAT uses the approved provider/model/prompt/guardrail configuration planned for production.
+- [ ] No real or realistic customer data is sent to an unapproved provider.
 - [ ] Auth, company roles, invitations, audit logs, and database-level tenant isolation pass.
 - [ ] Semantic cache is tenant-scoped and result-row caching is disabled unless isolation/TTL/deletion is proven.
 - [ ] Customer ingestion model and analytics database separation are implemented and tested.
@@ -903,7 +909,7 @@ The spike must run before customer UAT or production provider freeze.
 
 ## 14. Production Gate Checklist
 
-- [ ] Production Bedrock provider decision is documented; model/inference profile and guardrail IDs are pinned per environment.
+- [ ] Production provider decision is documented; if Bedrock is selected, model/inference-profile and guardrail IDs are pinned per environment.
 - [ ] Groq is not silently used as a fallback for real-company data.
 - [ ] Live AWS, RDS, Bedrock, E2B, Qdrant/cache, and remaining secrets/accounts are approved.
 - [ ] SSL and domain/DNS are configured and verified.
@@ -992,23 +998,24 @@ The spike must run before customer UAT or production provider freeze.
 4. **The local company/user model is implemented, but customer data-source provisioning and company lifecycle/export/deletion are incomplete.** Impact: a real company cannot yet be safely provisioned and supported end to end. Linked to PR-011, PR-003, PR-015, PR-027.
 5. **Deployment and infrastructure are placeholders.** Impact: no reproducible staging/production or rollback. Linked to PR-008, PR-006.
 6. **No migration framework or restore test exists.** Impact: schema/data loss during deployment or incident. Linked to PR-006.
-7. **LLM/E2B/Qdrant calls lack complete timeout, cost, and fallback controls.** Impact: hung requests and unpredictable spend. Linked to PR-005.
+7. **LLM/E2B/Qdrant controls have not been verified against staging services.** Impact: provider, quota, ledger, or cleanup behavior may differ under outages or real usage. Linked to PR-005, PR-029.
 8. **LLM outputs are not evaluated and prompt/response PII handling is ad hoc.** Impact: wrong SQL, fabricated answers, or sensitive data exposure. Linked to PR-010, PR-013.
 9. **Logging and health lack correlation, metrics, readiness, and alerting.** Impact: incidents may go unnoticed and be untraceable. Linked to PR-009.
 10. **No customer support, export/deletion, legal, or UAT process exists.** Impact: no safe pilot exit or incident ownership. Linked to PR-015, PR-018, PR-020.
-11. **No Bedrock provider gate or data-ingestion tenant boundary exists.** Impact: customer UAT may send data to an unapproved provider or analytics database. Linked to PR-010, PR-027, PR-029.
+11. **No account-level provider approval evidence or data-ingestion tenant boundary exists.** The application now disables Bedrock by default, but operational approval and the customer analytics boundary still require verification. Impact: customer UAT may send data to an unapproved provider or analytics database. Linked to PR-010, PR-027, PR-029.
 
 ## 19. Recommended Next Sprint Plan
 
 1. **PR-007/PR-001 — Environment and credential exposure decisions** — estimate M; DevOps/Backend. Verify `.env` history and expose only variable names, then define staging/prod secrets.
 2. **PR-026 — AWS landing-zone baseline** — estimate L; DevOps. Separate accounts/Identity Center/MFA/audit/budgets before resource provisioning.
-3. **PR-005/PR-010/PR-029 — Provider contract and Bedrock spike foundation** — estimate L; AI/Backend. Abstraction, evaluation harness, mocks, and synthetic Bedrock gate.
-4. **PR-006 — Migrations and RDS/backup foundation** — estimate L; Backend/DevOps. Depends on environment and AWS baseline.
-5. **PR-027 — Customer analytics ingestion decision and foundation** — estimate L; Backend/Product. Decide ingestion model and tenant database architecture.
-6. **PR-011 Phase A — Company/user/membership/role data model** — estimate L; Backend. Depends on migrations.
-7. **PR-002 — Authentication** — estimate L; Backend. Depends on company/user model.
-8. **PR-011 Phase B — Provisioning and invite flow** — estimate L; Backend. Depends on auth and migrations.
-9. **PR-003/PR-023 — Authorization and tenant/cache isolation** — estimate L; Backend/QA. Depends on auth and data model.
-10. **PR-004 — Application abuse controls plus AWS WAF/ALB** — estimate M; Backend/DevOps.
-11. **PR-008/PR-009 — ECS/ECR/ALB/OIDC deployment and CloudWatch** — estimate L; DevOps. Depends on AWS baseline and migrations.
-12. **PR-012/PR-018/PR-021 — Synthetic staging tests, runbooks, and documentation** — estimate L; QA/DevOps.
+3. **PR-005 — Complete local provider controls and acceptance evidence** — estimate M; AI/Backend/QA. Verify local migration/API/tests; keep Bedrock setup deferred.
+4. **PR-010/PR-029 — Provider evaluation and approval gate** — estimate L; AI/Backend/Product. After local testing, evaluate Bedrock or explicitly approve Groq for customer data.
+5. **PR-006 — Migrations and RDS/backup foundation** — estimate L; Backend/DevOps. Depends on environment and AWS baseline.
+6. **PR-027 — Customer analytics ingestion decision and foundation** — estimate L; Backend/Product. Decide ingestion model and tenant database architecture.
+7. **PR-011 Phase A — Company/user/membership/role data model** — estimate L; Backend. Depends on migrations.
+8. **PR-002 — Authentication** — estimate L; Backend. Depends on company/user model.
+9. **PR-011 Phase B — Provisioning and invite flow** — estimate L; Backend. Depends on auth and migrations.
+10. **PR-003/PR-023 — Authorization and tenant/cache isolation** — estimate L; Backend/QA. Depends on auth and data model.
+11. **PR-004 — Application abuse controls plus AWS WAF/ALB** — estimate M; Backend/DevOps.
+12. **PR-008/PR-009 — ECS/ECR/ALB/OIDC deployment and CloudWatch** — estimate L; DevOps. Depends on AWS baseline and migrations.
+13. **PR-012/PR-018/PR-021 — Synthetic staging tests, runbooks, and documentation** — estimate L; QA/DevOps.

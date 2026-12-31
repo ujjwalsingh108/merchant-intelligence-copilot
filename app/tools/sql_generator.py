@@ -6,7 +6,7 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 
-from app.core.llm import get_resilient_llm
+from app.core.llm import LLMQuota, invoke_llm
 from app.tools.db_retriever import validate_read_only_sql
 
 SCHEMA_DICT_PATH = Path("app/data/schema_dictionary.md")
@@ -44,6 +44,9 @@ async def generate_sql(
     error_feedback: str | None = None,
     llm: Runnable[Any, Any] | None = None,
     tenant: dict[str, Any] | None = None,
+    request_id: str | None = None,
+    deadline: float | None = None,
+    quota: LLMQuota | None = None,
 ) -> str:
     context = schema_context
     if context is None and tenant:
@@ -53,8 +56,6 @@ async def generate_sql(
             context = str(tenant["schema"])
     if context is None:
         context = load_schema_context()
-    model = llm or get_resilient_llm(temperature=0.0, max_tokens=1024)
-
     user_prompt = f"Question: {question}"
     if error_feedback:
         user_prompt += (
@@ -62,11 +63,29 @@ async def generate_sql(
             f"{error_feedback}\nFix the query and return only the corrected SQL."
         )
 
-    messages = [
-        SystemMessage(content=SQL_SYSTEM_PROMPT.format(schema_context=context)),
-        HumanMessage(content=user_prompt),
-    ]
-    response = await model.ainvoke(messages)
-    raw_content = str(response.content)
+    system_prompt = SQL_SYSTEM_PROMPT.format(schema_context=context)
+    if llm is None:
+        response = await invoke_llm(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            operation="sql_generation",
+            template_id="sql_generation",
+            template_version="1",
+            tenant=tenant,
+            request_id=request_id,
+            temperature=0.0,
+            max_output_tokens=1024,
+            deadline=deadline,
+            quota=quota,
+        )
+        raw_content = response.content
+    else:
+        response = await llm.ainvoke(
+            [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=user_prompt),
+            ]
+        )
+        raw_content = str(response.content)
     sql = extract_sql_from_response(raw_content)
     return validate_read_only_sql(sql)

@@ -2,6 +2,7 @@ import math
 import time
 from collections import defaultdict
 from collections.abc import Generator
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -15,6 +16,7 @@ class InMemoryRateLimiter:
         self._events: dict[tuple[str, str], list[float]] = defaultdict(list)
         self._failures: dict[str, tuple[int, float]] = {}
         self._locks: dict[str, float] = {}
+        self.redis = AsyncMock()
 
     async def consume(self, rules: list[RateLimitRule]) -> RateLimitResult:
         now = time.monotonic()

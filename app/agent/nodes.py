@@ -5,7 +5,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 
 from app.agent.state import AgentState
-from app.core.llm import get_resilient_llm
+from app.core.config import settings
+from app.core.llm import LLMCallError, invoke_llm
 from app.core.logging import get_logger
 from app.tools.chart_generator import execute_chart_in_sandbox, generate_chart_code
 from app.tools.db_retriever import execute_read_only_query
@@ -32,13 +33,18 @@ async def generate_sql_node(state: AgentState) -> dict[str, Any]:
             question=question,
             error_feedback=error_feedback,
             tenant=state.get("tenant"),
+            request_id=state.get("request_id"),
+            deadline=state.get("deadline"),
+            quota=state.get("quota"),
         )
         return {"sql_query": sql, "sql_error": None}
+    except LLMCallError:
+        raise
     except Exception as exc:  # noqa: BLE001
-        logger.error("SQL generation failed: %s", exc)
+        logger.error("SQL generation failed (error_type=%s)", type(exc).__name__)
         return {
             "sql_query": None,
-            "sql_error": str(exc),
+            "sql_error": "sql_generation_failed",
             "sql_retries": state.get("sql_retries", 0) + 1,
         }
 
@@ -59,9 +65,13 @@ async def execute_sql_node(state: AgentState) -> dict[str, Any]:
         }
     except Exception as exc:  # noqa: BLE001
         retries = state.get("sql_retries", 0) + 1
-        logger.warning("SQL execution failed (attempt %d): %s", retries, exc)
+        logger.warning(
+            "SQL execution failed (attempt=%d, error_type=%s)",
+            retries,
+            type(exc).__name__,
+        )
         return {
-            "sql_error": str(exc),
+            "sql_error": "sql_execution_failed",
             "sql_retries": retries,
         }
 
@@ -83,6 +93,13 @@ def route_after_sql_execution(state: AgentState) -> str:
 
 
 async def generate_chart_node(state: AgentState) -> dict[str, Any]:
+    if settings.CHART_GENERATION_MODE == "disabled":
+        return {
+            "chart_code": None,
+            "chart_base64": None,
+            "chart_error": "chart_unavailable",
+        }
+
     question = state.get("question", "")
     columns = state.get("columns", [])
     rows = state.get("rows", [])
@@ -92,6 +109,10 @@ async def generate_chart_node(state: AgentState) -> dict[str, Any]:
             question=question,
             columns=columns,
             sample_rows=rows[:5],
+            tenant=state.get("tenant"),
+            request_id=state.get("request_id"),
+            deadline=state.get("deadline"),
+            quota=state.get("quota"),
         )
         chart_result = await execute_chart_in_sandbox(code=code, rows=rows)
         return {
@@ -99,12 +120,14 @@ async def generate_chart_node(state: AgentState) -> dict[str, Any]:
             "chart_base64": chart_result.image_base64,
             "chart_error": chart_result.error,
         }
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Chart generation failed: %s", exc)
+    except Exception as exc:
+        if isinstance(exc, LLMCallError):
+            raise
+        logger.warning("Chart generation failed (error_type=%s)", type(exc).__name__)
         return {
             "chart_code": None,
             "chart_base64": None,
-            "chart_error": str(exc),
+            "chart_error": "chart_failed",
         }
 
 
@@ -113,14 +136,8 @@ async def synthesize_answer_node(
     llm: Runnable[Any, Any] | None = None,
 ) -> dict[str, Any]:
     if state.get("sql_error"):
-        return {
-            "final_answer": (
-                "I could not complete this query after multiple attempts. "
-                f"Last error: {state.get('sql_error')}"
-            )
-        }
+        return {"final_answer": "I could not complete this query after multiple attempts."}
 
-    model = llm or get_resilient_llm(temperature=0.2, max_tokens=1024)
     rows = state.get("rows", [])
     preview = json.dumps(rows[:25], default=str, indent=2)
 
@@ -132,9 +149,25 @@ async def synthesize_answer_node(
         f"Data Preview (up to 25 rows):\n{preview}"
     )
 
-    messages = [
-        SystemMessage(content=SYNTHESIS_SYSTEM_PROMPT),
-        HumanMessage(content=user_prompt),
-    ]
-    response = await model.ainvoke(messages)
+    if llm is None:
+        response = await invoke_llm(
+            system_prompt=SYNTHESIS_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            operation="synthesis",
+            template_id="answer_synthesis",
+            template_version="1",
+            tenant=state.get("tenant"),
+            request_id=state.get("request_id"),
+            temperature=0.2,
+            max_output_tokens=1024,
+            deadline=state.get("deadline"),
+            quota=state.get("quota"),
+        )
+        return {"final_answer": response.content.strip()}
+    response = await llm.ainvoke(
+        [
+            SystemMessage(content=SYNTHESIS_SYSTEM_PROMPT),
+            HumanMessage(content=user_prompt),
+        ]
+    )
     return {"final_answer": str(response.content).strip()}

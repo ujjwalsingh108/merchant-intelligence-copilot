@@ -17,3 +17,6 @@ class AgentState(TypedDict, total=False):
     chart_error: str | None
     final_answer: str
     tenant: dict[str, Any] | None
+    request_id: str | None
+    deadline: float
+    quota: Any

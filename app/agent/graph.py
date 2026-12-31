@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
@@ -10,6 +11,9 @@ from app.agent.nodes import (
     synthesize_answer_node,
 )
 from app.agent.state import AgentState
+from app.core.config import settings
+from app.core.llm import LLMCallError
+from app.core.llm_quota import CompanyLLMQuota
 
 
 def build_agent_graph() -> Any:
@@ -45,13 +49,25 @@ async def run_copilot(
     needs_chart: bool = True,
     max_retries: int = 3,
     tenant: dict[str, Any] | None = None,
+    request_id: str | None = None,
+    quota: CompanyLLMQuota | None = None,
 ) -> AgentState:
+    deadline = asyncio.get_running_loop().time() + settings.QUERY_DEADLINE_SECONDS
     initial_state: AgentState = {
         "question": question,
         "needs_chart": needs_chart,
         "sql_retries": 0,
         "max_retries": max_retries,
         "tenant": tenant,
+        "request_id": request_id,
+        "deadline": deadline,
+        "quota": quota,
     }
-    result: AgentState = await copilot_graph.ainvoke(initial_state)
-    return result
+    try:
+        result: AgentState = await asyncio.wait_for(
+            copilot_graph.ainvoke(initial_state),
+            timeout=settings.QUERY_DEADLINE_SECONDS,
+        )
+        return result
+    except TimeoutError:
+        raise LLMCallError("deadline_exceeded", status_code=504) from None

@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.agent.graph import run_copilot
+from app.agent.nodes import generate_chart_node
+from app.core.config import settings
 from app.tools.chart_generator import ChartResult
 from app.tools.db_retriever import QueryResult
 
@@ -22,9 +24,6 @@ async def test_agent_happy_path_with_chart() -> None:
         stdout="",
         error=None,
     )
-    mock_llm = AsyncMock()
-    mock_llm.ainvoke.return_value = SimpleNamespace(content="SP led revenue at $12,000.")
-
     with (
         patch(
             "app.agent.nodes.generate_sql",
@@ -42,13 +41,27 @@ async def test_agent_happy_path_with_chart() -> None:
             "app.agent.nodes.execute_chart_in_sandbox",
             new=AsyncMock(return_value=mock_chart_result),
         ),
-        patch("app.agent.nodes.get_resilient_llm", return_value=mock_llm),
+        patch(
+            "app.agent.nodes.invoke_llm",
+            new=AsyncMock(return_value=SimpleNamespace(content="SP led revenue at $12,000.")),
+        ),
     ):
         result = await run_copilot("Top states by revenue", needs_chart=True)
 
     assert result["sql_error"] is None
     assert result["chart_base64"] == "fake_png_b64"
     assert result["final_answer"] == "SP led revenue at $12,000."
+
+
+@pytest.mark.asyncio
+async def test_disabled_chart_mode_skips_provider_call(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "CHART_GENERATION_MODE", "disabled")
+    generate_chart = AsyncMock(side_effect=AssertionError("chart generation must be skipped"))
+    with patch("app.agent.nodes.generate_chart_code", new=generate_chart):
+        result = await generate_chart_node({"question": "Revenue by state"})
+
+    assert result["chart_error"] == "chart_unavailable"
+    assert generate_chart.await_count == 0
 
 
 @pytest.mark.asyncio
@@ -71,13 +84,13 @@ async def test_agent_self_heals_sql_error() -> None:
             mock_query_result,
         ]
     )
-    mock_llm = AsyncMock()
-    mock_llm.ainvoke.return_value = SimpleNamespace(content="There are 99,441 total orders.")
-
     with (
         patch("app.agent.nodes.generate_sql", new=mock_generate_sql),
         patch("app.agent.nodes.execute_read_only_query", new=mock_execute_sql),
-        patch("app.agent.nodes.get_resilient_llm", return_value=mock_llm),
+        patch(
+            "app.agent.nodes.invoke_llm",
+            new=AsyncMock(return_value=SimpleNamespace(content="There are 99,441 total orders.")),
+        ),
     ):
         result = await run_copilot("How many orders?", needs_chart=False, max_retries=3)
 
