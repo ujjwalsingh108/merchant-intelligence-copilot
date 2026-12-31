@@ -9,20 +9,8 @@ from sqlalchemy.ext.asyncio import (
 
 from app.core.config import settings
 
-
-def application_database_url() -> str:
-    configured = settings.APPLICATION_DATABASE_URL
-    if configured:
-        if configured.startswith("postgresql://"):
-            return configured.replace("postgresql://", "postgresql+asyncpg://", 1)
-        if configured.startswith("postgres://"):
-            return configured.replace("postgres://", "postgresql+asyncpg://", 1)
-        return configured
-    return settings.async_database_url
-
-
 application_engine: AsyncEngine = create_async_engine(
-    application_database_url(),
+    settings.application_async_database_url,
     pool_pre_ping=True,
 )
 ApplicationSession = async_sessionmaker(

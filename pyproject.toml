@@ -35,6 +35,7 @@ PyJWT = "^2.8.0"
 argon2-cffi = "^23.1.0"
 aiosqlite = "^0.20.0"
 email-validator = "^2.1.1"
+sqlparse = "^0.5.0"
 
 # --- Sandboxing & Code Execution ---
 e2b-code-interpreter = "^2.11.0" # Secure, ephemeral Python sandboxing
@@ -56,6 +57,7 @@ mypy = "^1.9.0"                  # Static type checker
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: disposable PostgreSQL and Qdrant integration tests"]
 
 [tool.ruff]
 line-length = 100

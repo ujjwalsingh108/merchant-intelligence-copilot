@@ -14,6 +14,7 @@ def get_llm(temperature: float = 0.0, max_tokens: int = 2048) -> ChatGroq:
         max_tokens=max_tokens,
     )
 
+
 def get_resilient_llm(
     temperature: float = 0.0,
     max_tokens: int = 2048,

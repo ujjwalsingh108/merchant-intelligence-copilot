@@ -5,9 +5,9 @@ Revises:
 Create Date: 2026-12-30
 """
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 revision = "20261230_0001"
 down_revision = None
@@ -48,7 +48,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     )
-    op.create_index("ux_memberships_company_user", "memberships", ["company_id", "user_id"], unique=True)
+    op.create_index(
+        "ux_memberships_company_user", "memberships", ["company_id", "user_id"], unique=True
+    )
     op.create_table(
         "auth_sessions",
         sa.Column("id", uuid_type, primary_key=True),

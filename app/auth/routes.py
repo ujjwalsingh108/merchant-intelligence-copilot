@@ -4,7 +4,7 @@ from typing import Annotated
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
@@ -33,6 +33,7 @@ from app.auth.schemas import (
     ResendVerificationRequest,
     ResetPasswordRequest,
     SessionResponse,
+    SwitchCompanyRequest,
     TokenRequest,
     UserResponse,
 )
@@ -44,6 +45,14 @@ from app.core.config import settings
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 _rate_limiter = LocalRateLimiter()
 _fake_email = FakeEmailProvider()
+
+
+async def set_auth_lookup(db: AsyncSession, enabled: bool) -> None:
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        await db.execute(
+            text("SELECT set_config('app.auth_lookup', :enabled, true)"),
+            {"enabled": "true" if enabled else "false"},
+        )
 
 
 def get_email_provider():
@@ -269,9 +278,11 @@ async def logout(
     session = None
     refresh_token = request.cookies.get(REFRESH_COOKIE)
     if refresh_token:
+        await set_auth_lookup(db, True)
         result = await db.execute(
             select(AuthSession).where(AuthSession.refresh_token_hash == sha256_token(refresh_token))
         )
+        await set_auth_lookup(db, False)
         session = result.scalar_one_or_none()
     if session is None:
         authorization = request.headers.get("Authorization")
@@ -291,7 +302,9 @@ async def logout(
                     audience=settings.AUTH_JWT_AUDIENCE,
                 )
                 session_id = uuid.UUID(payload["sid"])
+                await set_auth_lookup(db, True)
                 result = await db.execute(select(AuthSession).where(AuthSession.id == session_id))
+                await set_auth_lookup(db, False)
                 session = result.scalar_one_or_none()
             except (jwt.PyJWTError, KeyError, ValueError, TypeError):
                 session = None
@@ -320,6 +333,38 @@ async def logout_all(
 @router.get("/me")
 async def me(principal: Annotated[AuthPrincipal, Depends(get_verified_principal)]) -> UserResponse:
     return user_response(principal)
+
+
+@router.post("/switch-company")
+async def switch_company(
+    payload: SwitchCompanyRequest,
+    request: Request,
+    response: Response,
+    principal: Annotated[AuthPrincipal, Depends(get_verified_principal)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+):
+    validate_csrf(request)
+    ip, agent, request_id = get_request_metadata(request)
+    try:
+        _session, refresh, access, ttl = await service.switch_company(
+            principal.user,
+            principal.session,
+            payload.company_id,
+            ip_address=ip,
+            user_agent=agent,
+            request_id=request_id,
+        )
+    except AuthError as exc:
+        raise_auth_error(exc)
+    set_auth_cookies(
+        response,
+        access,
+        refresh,
+        csrf_cookie_token(),
+        ttl,
+        settings.AUTH_REFRESH_TOKEN_TTL_DAYS,
+    )
+    return {"status": "company_switched"}
 
 
 @router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)

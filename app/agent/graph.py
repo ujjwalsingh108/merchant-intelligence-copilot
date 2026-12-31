@@ -44,12 +44,14 @@ async def run_copilot(
     question: str,
     needs_chart: bool = True,
     max_retries: int = 3,
+    tenant: dict[str, Any] | None = None,
 ) -> AgentState:
     initial_state: AgentState = {
         "question": question,
         "needs_chart": needs_chart,
         "sql_retries": 0,
         "max_retries": max_retries,
+        "tenant": tenant,
     }
     result: AgentState = await copilot_graph.ainvoke(initial_state)
     return result

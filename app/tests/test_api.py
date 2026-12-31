@@ -5,8 +5,14 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api.dependencies import AuthPrincipal, get_verified_principal
+from app.api.dependencies import (
+    AuthPrincipal,
+    get_tenant_context,
+    get_verified_principal,
+)
 from app.auth.models import AuthSession, User
+from app.auth.tenant import TenantContext
+from app.core.application_database import get_application_db
 from app.main import app
 
 
@@ -33,8 +39,39 @@ def verified_principal_override():
         session=session,
         memberships=[],
     )
+    app.dependency_overrides[get_tenant_context] = lambda: TenantContext(
+        user_id=user.id,
+        company_id=uuid.uuid4(),
+        membership_id=uuid.uuid4(),
+        role="owner",
+        permissions=frozenset(
+            {
+                "query.execute",
+                "company.read",
+                "company.members.read",
+                "company.data_sources.read",
+                "company.cache.invalidate",
+                "company.audit.read",
+            }
+        ),
+        data_source_id=uuid.uuid4(),
+        data_source_kind="demo_olist",
+        data_source_schema=None,
+        data_source_role=None,
+        schema_version="1",
+        is_demo_data_source=True,
+    )
+    db = AsyncMock()
+    db.add = lambda _item: None
+
+    async def override_db():
+        yield db
+
+    app.dependency_overrides[get_application_db] = override_db
     yield
     app.dependency_overrides.pop(get_verified_principal, None)
+    app.dependency_overrides.pop(get_tenant_context, None)
+    app.dependency_overrides.pop(get_application_db, None)
 
 
 @pytest.mark.asyncio
@@ -79,7 +116,17 @@ async def test_query_endpoint_success() -> None:
         "final_answer": "SP led revenue at $12,000.",
     }
 
-    with patch("app.api.routes.run_copilot", new=AsyncMock(return_value=mock_state)):
+    with (
+        patch("app.api.routes.run_copilot", new=AsyncMock(return_value=mock_state)),
+        patch(
+            "app.api.routes.semantic_cache.lookup",
+            new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "app.api.routes.semantic_cache.store",
+            new=AsyncMock(),
+        ),
+    ):
         async with AsyncClient(
             transport=ASGITransport(app=app),
             base_url="http://test",

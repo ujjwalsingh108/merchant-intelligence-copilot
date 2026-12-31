@@ -301,11 +301,25 @@ def test_staging_requires_resend_configuration(monkeypatch: pytest.MonkeyPatch) 
     from app.main import validate_auth_startup
 
     monkeypatch.setattr(settings, "APP_ENV", "staging")
+    monkeypatch.setattr(settings, "DEMO_DATA_SOURCE_ENABLED", False)
     monkeypatch.setattr(settings, "AUTH_REGISTRATION_ENABLED", False)
     monkeypatch.setattr(settings, "AUTH_JWT_SECRET", "a" * 32)
+    monkeypatch.setattr(settings, "AUTH_COOKIE_SECURE", True)
     monkeypatch.setattr(settings, "AUTH_CORS_ALLOWED_ORIGINS", "https://app.example.com")
     monkeypatch.setattr(settings, "AUTH_ACTION_BASE_URL", "https://app.example.com/auth/action")
-    monkeypatch.setattr(settings, "AUTH_COOKIE_SECURE", True)
+    monkeypatch.setattr(
+        settings,
+        "APPLICATION_RUNTIME_DATABASE_URL",
+        "postgresql://app_runtime:test@localhost:5432/app_db",
+    )
+    monkeypatch.setattr(settings, "APPLICATION_RUNTIME_DATABASE_ROLE", "app_runtime")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "local")
+    monkeypatch.setattr(
+        settings,
+        "ANALYTICS_DATABASE_URL",
+        "postgresql://analytics_runtime:test@localhost:5432/olist_db",
+    )
+    monkeypatch.setattr(settings, "ANALYTICS_RUNTIME_DATABASE_ROLE", "analytics_runtime")
     monkeypatch.setattr(settings, "EMAIL_FROM", "sender@example.com")
     monkeypatch.setattr(settings, "RESEND_API_KEY", "test-key")
 
@@ -325,4 +339,37 @@ def test_staging_requires_resend_configuration(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(settings, "RESEND_API_KEY", "test-key")
     monkeypatch.setattr(settings, "EMAIL_FROM", "")
     with pytest.raises(RuntimeError, match="EMAIL_FROM"):
+        validate_auth_startup()
+
+
+def test_deployment_environment_alone_enforces_staging_auth_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.main import validate_auth_startup
+
+    monkeypatch.setattr(settings, "APP_ENV", "local")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "staging")
+    monkeypatch.setattr(settings, "DEMO_DATA_SOURCE_ENABLED", False)
+    monkeypatch.setattr(settings, "AUTH_REGISTRATION_ENABLED", False)
+    monkeypatch.setattr(settings, "AUTH_JWT_SECRET", "a" * 32)
+    monkeypatch.setattr(settings, "AUTH_COOKIE_SECURE", True)
+    monkeypatch.setattr(settings, "AUTH_CORS_ALLOWED_ORIGINS", "https://app.example.com")
+    monkeypatch.setattr(settings, "AUTH_ACTION_BASE_URL", "https://app.example.com/auth/action")
+    monkeypatch.setattr(
+        settings,
+        "APPLICATION_RUNTIME_DATABASE_URL",
+        "postgresql://app_runtime:test@localhost:5432/app_db",
+    )
+    monkeypatch.setattr(settings, "APPLICATION_RUNTIME_DATABASE_ROLE", "app_runtime")
+    monkeypatch.setattr(
+        settings,
+        "ANALYTICS_DATABASE_URL",
+        "postgresql://analytics_runtime:test@localhost:5432/olist_db",
+    )
+    monkeypatch.setattr(settings, "ANALYTICS_RUNTIME_DATABASE_ROLE", "analytics_runtime")
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "console")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "EMAIL_FROM", "sender@example.com")
+
+    with pytest.raises(RuntimeError, match="EMAIL_PROVIDER=resend"):
         validate_auth_startup()

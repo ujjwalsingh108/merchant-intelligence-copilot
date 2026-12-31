@@ -1,10 +1,19 @@
 import hashlib
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from qdrant_client import AsyncQdrantClient
-from qdrant_client.models import Distance, PointStruct, VectorParams
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    MatchValue,
+    PointIdsList,
+    PointStruct,
+    VectorParams,
+)
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -13,6 +22,8 @@ logger = get_logger(__name__)
 
 DEFAULT_COLLECTION = "merchant_query_cache"
 DEFAULT_VECTOR_SIZE = 384  # BAAI/bge-small-en-v1.5 dimension
+DEFAULT_TTL_HOURS = 24
+DEFAULT_CACHE_VERSION = "v1"
 
 
 class LocalEmbedder:
@@ -66,21 +77,51 @@ class SemanticCache:
     async def lookup(
         self,
         question: str,
+        tenant: dict[str, Any],
         needs_chart: bool = True,
     ) -> dict[str, Any] | None:
         try:
+            company_id = str(tenant["company_id"])
+            data_source_id = str(tenant["data_source_id"])
+            schema_version = str(tenant.get("schema_version", "1"))
             await self.ensure_collection()
             vector = self._embed_fn(question)
+            tenant_filter = Filter(
+                must=[
+                    FieldCondition(key="company_id", match=MatchValue(value=company_id)),
+                    FieldCondition(key="data_source_id", match=MatchValue(value=data_source_id)),
+                    FieldCondition(key="schema_version", match=MatchValue(value=schema_version)),
+                    FieldCondition(
+                        key="cache_version", match=MatchValue(value=DEFAULT_CACHE_VERSION)
+                    ),
+                    FieldCondition(key="needs_chart", match=MatchValue(value=needs_chart)),
+                ]
+            )
             response = await self._client.query_points(
                 collection_name=self.collection_name,
                 query=vector,
                 limit=1,
                 score_threshold=self.score_threshold,
+                query_filter=tenant_filter,
             )
             if not response.points:
                 return None
 
             payload = response.points[0].payload or {}
+            expires_at = payload.get("expires_at")
+            if expires_at:
+                try:
+                    expires = datetime.fromisoformat(str(expires_at))
+                    if expires.tzinfo is None:
+                        expires = expires.replace(tzinfo=UTC)
+                    if expires <= datetime.now(UTC):
+                        await self._client.delete(
+                            collection_name=self.collection_name,
+                            points_selector=PointIdsList(points=[response.points[0].id]),
+                        )
+                        return None
+                except ValueError:
+                    return None
             # Avoid serving a chart-less cached result when a chart was requested
             if needs_chart and not payload.get("chart_base64"):
                 return None
@@ -95,17 +136,35 @@ class SemanticCache:
             logger.warning("Semantic cache lookup skipped (fail-open): %s", exc)
             return None
 
-    async def store(self, question: str, state: dict[str, Any]) -> None:
+    async def store(
+        self,
+        question: str,
+        tenant: dict[str, Any],
+        state: dict[str, Any],
+        needs_chart: bool = True,
+    ) -> None:
         if state.get("sql_error"):
             return
         try:
+            company_id = str(tenant["company_id"])
+            data_source_id = str(tenant["data_source_id"])
+            schema_version = str(tenant.get("schema_version", "1"))
             await self.ensure_collection()
             vector = self._embed_fn(question)
-            point_id = str(
-                uuid.UUID(hashlib.md5(question.strip().lower().encode()).hexdigest())
-            )
+            identity = f"{company_id}:{data_source_id}:{schema_version}:{needs_chart}:{question.strip().lower()}"
+            point_id = str(uuid.UUID(hashlib.md5(identity.encode()).hexdigest()))
+            now = datetime.now(UTC)
             payload = {
                 "question": question,
+                "company_id": company_id,
+                "data_source_id": data_source_id,
+                "schema_version": schema_version,
+                "cache_version": DEFAULT_CACHE_VERSION,
+                "created_at": now.isoformat(),
+                "expires_at": (
+                    now + timedelta(hours=settings.SEMANTIC_CACHE_TTL_HOURS)
+                ).isoformat(),
+                "needs_chart": needs_chart,
                 "sql_query": state.get("sql_query"),
                 "row_count": state.get("row_count", 0),
                 "truncated": state.get("truncated", False),
@@ -122,6 +181,21 @@ class SemanticCache:
             logger.info("Stored query result in semantic cache (id=%s)", point_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Semantic cache store skipped (fail-open): %s", exc)
+
+    async def invalidate(self, tenant: dict[str, Any]) -> None:
+        company_id = str(tenant["company_id"])
+        data_source_id = str(tenant["data_source_id"])
+        tenant_filter = Filter(
+            must=[
+                FieldCondition(key="company_id", match=MatchValue(value=company_id)),
+                FieldCondition(key="data_source_id", match=MatchValue(value=data_source_id)),
+            ]
+        )
+        await self.ensure_collection()
+        await self._client.delete(
+            collection_name=self.collection_name,
+            points_selector=tenant_filter,
+        )
 
 
 semantic_cache = SemanticCache()

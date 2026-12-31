@@ -87,3 +87,7 @@ class SessionResponse(BaseModel):
 class InviteAcceptRequest(BaseModel):
     token: str = Field(min_length=32)
     password: str | None = Field(default=None, min_length=12, max_length=128)
+
+
+class SwitchCompanyRequest(BaseModel):
+    company_id: UUID

@@ -3,9 +3,11 @@ import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic import PostgresDsn, SecretStr
+from fastapi import Response
+from pydantic import SecretStr
 
-from app.core.config import Settings
+from app.api.dependencies import set_auth_cookies
+from app.core.config import Settings, settings
 from app.core.database import check_db_health
 from app.core.llm import get_llm, get_resilient_llm
 from app.core.logging import JsonFormatter
@@ -13,14 +15,116 @@ from app.core.logging import JsonFormatter
 
 def test_settings_url_conversion_and_secret_masking() -> None:
     cfg = Settings(
-        DATABASE_URL=PostgresDsn("postgresql://admin:secret@localhost:5432/olist_db"),
+        ANALYTICS_DATABASE_ADMIN_URL="postgresql://admin:secret@localhost:5432/olist_db",
         GROQ_API_KEY=SecretStr("gsk_test_key"),
         E2B_API_KEY=SecretStr("e2b_test_key"),
     )
-    assert cfg.async_database_url.startswith("postgresql+asyncpg://")
-    assert cfg.sync_database_url.startswith("postgresql+psycopg2://")
+    assert cfg.analytics_admin_sync_database_url.startswith("postgresql+psycopg2://")
     assert "gsk_test_key" not in repr(cfg.GROQ_API_KEY)
     assert cfg.GROQ_MODEL == "openai/gpt-oss-20b"
+
+
+def test_settings_select_separate_runtime_and_admin_databases() -> None:
+    cfg = Settings(
+        APPLICATION_RUNTIME_DATABASE_URL="postgresql://app_runtime:secret@localhost:5432/app_db",
+        APPLICATION_ADMIN_DATABASE_URL="postgresql://app_admin:secret@localhost:5432/app_db",
+        ANALYTICS_DATABASE_URL="postgresql://analytics_runtime:secret@localhost:5432/olist_db",
+        ANALYTICS_DATABASE_ADMIN_URL="postgresql://analytics_admin:secret@localhost:5432/olist_db",
+        GROQ_API_KEY=SecretStr("gsk_test_key"),
+        E2B_API_KEY=SecretStr("e2b_test_key"),
+    )
+
+    assert cfg.application_async_database_url.startswith("postgresql+asyncpg://app_runtime:")
+    assert cfg.analytics_async_database_url.startswith("postgresql+asyncpg://analytics_runtime:")
+    assert cfg.application_admin_sync_database_url.startswith("postgresql+psycopg2://app_admin:")
+    assert cfg.analytics_admin_sync_database_url.startswith(
+        "postgresql+psycopg2://analytics_admin:"
+    )
+
+
+def test_settings_allow_separate_runtime_urls_without_generic_database_url() -> None:
+    cfg = Settings(
+        APPLICATION_RUNTIME_DATABASE_URL=("postgresql://app_runtime:secret@localhost:5432/app_db"),
+        ANALYTICS_DATABASE_URL=("postgresql://analytics_runtime:secret@localhost:5432/olist_db"),
+        GROQ_API_KEY=SecretStr("gsk_test_key"),
+        E2B_API_KEY=SecretStr("e2b_test_key"),
+    )
+
+    assert cfg.application_async_database_url.startswith("postgresql+asyncpg://app_runtime:")
+    assert cfg.analytics_async_database_url.startswith("postgresql+asyncpg://analytics_runtime:")
+
+
+def test_settings_ignore_empty_application_runtime_url_environment_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APPLICATION_RUNTIME_DATABASE_URL", "")
+    cfg = Settings(
+        _env_file=None,
+        GROQ_API_KEY=SecretStr("gsk_test_key"),
+        E2B_API_KEY=SecretStr("e2b_test_key"),
+    )
+
+    assert cfg.APPLICATION_RUNTIME_DATABASE_URL is None
+
+
+def test_auth_cookies_are_secure_for_production_deployment_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "APP_ENV", "local")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "staging")
+    monkeypatch.setattr(settings, "AUTH_COOKIE_SECURE", None)
+    response = Response()
+
+    set_auth_cookies(response, "access", "refresh", "csrf", 900, 30)
+
+    cookies = [
+        value.decode("latin-1")
+        for name, value in response.raw_headers
+        if name == b"set-cookie"
+    ]
+    assert len(cookies) == 3
+    assert all("; secure" in cookie.lower() for cookie in cookies)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("DB_POOL_SIZE", 0),
+        ("DB_MAX_OVERFLOW", -1),
+        ("AUTH_ACCESS_TOKEN_TTL_MINUTES", 0),
+        ("AUTH_REFRESH_TOKEN_TTL_DAYS", 0),
+        ("AUTH_SESSION_ABSOLUTE_TTL_DAYS", 0),
+        ("RESEND_TIMEOUT_SECONDS", 0),
+        ("SEMANTIC_CACHE_TTL_HOURS", 0),
+        ("TENANT_QUERY_TIMEOUT_MS", 0),
+        ("TENANT_QUERY_MAX_ROWS", 0),
+    ],
+)
+def test_settings_reject_non_positive_limits(field: str, value: int) -> None:
+    with pytest.raises(ValueError):
+        Settings(
+            _env_file=None,
+            GROQ_API_KEY=SecretStr("gsk_test_key"),
+            E2B_API_KEY=SecretStr("e2b_test_key"),
+            **{field: value},
+        )
+
+
+def test_docker_runtime_database_urls_keep_container_host_alias() -> None:
+    cfg = Settings(
+        ENVIRONMENT="docker",
+        APPLICATION_RUNTIME_DATABASE_URL=(
+            "postgresql://app_runtime:secret@host.docker.internal:5432/app_db"
+        ),
+        ANALYTICS_DATABASE_URL=(
+            "postgresql://analytics_runtime:secret@host.docker.internal:5432/olist_db"
+        ),
+        GROQ_API_KEY=SecretStr("gsk_test_key"),
+        E2B_API_KEY=SecretStr("e2b_test_key"),
+    )
+    assert "host.docker.internal" in cfg.application_async_database_url
+    assert "host.docker.internal" in cfg.analytics_async_database_url
+
 
 def test_json_formatter_outputs_valid_json() -> None:
     formatter = JsonFormatter()
@@ -39,6 +143,7 @@ def test_json_formatter_outputs_valid_json() -> None:
     assert parsed["message"] == "hello world"
     assert "timestamp" in parsed
 
+
 @pytest.mark.asyncio
 async def test_check_db_health_success() -> None:
     mock_conn = AsyncMock()
@@ -51,12 +156,14 @@ async def test_check_db_health_success() -> None:
     assert await check_db_health(mock_engine) is True
     mock_conn.execute.assert_awaited_once()
 
+
 @pytest.mark.asyncio
 async def test_check_db_health_failure() -> None:
     mock_engine = MagicMock()
     mock_engine.connect.side_effect = RuntimeError("connection refused")
 
     assert await check_db_health(mock_engine) is False
+
 
 def test_get_llm_initializes_chat_groq() -> None:
     llm = get_llm(temperature=0.0, max_tokens=1024)

@@ -1,8 +1,8 @@
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from alembic import context
 from app.auth.models import Base
 from app.core.config import settings
 
@@ -14,7 +14,9 @@ target_metadata = Base.metadata
 
 
 def database_url() -> str:
-    url = settings.APPLICATION_DATABASE_URL or str(settings.DATABASE_URL)
+    url = settings.APPLICATION_ADMIN_DATABASE_URL
+    if not url:
+        raise RuntimeError("APPLICATION_ADMIN_DATABASE_URL is required for Alembic migrations")
     if url.startswith("postgresql://"):
         return url.replace("postgresql://", "postgresql+psycopg2://", 1)
     if url.startswith("postgres://"):

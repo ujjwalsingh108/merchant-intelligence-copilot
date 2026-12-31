@@ -43,8 +43,16 @@ async def generate_sql(
     schema_context: str | None = None,
     error_feedback: str | None = None,
     llm: Runnable[Any, Any] | None = None,
+    tenant: dict[str, Any] | None = None,
 ) -> str:
-    context = schema_context or load_schema_context()
+    context = schema_context
+    if context is None and tenant:
+        if tenant.get("kind") == "demo_olist":
+            context = load_schema_context()
+        elif tenant.get("schema"):
+            context = str(tenant["schema"])
+    if context is None:
+        context = load_schema_context()
     model = llm or get_resilient_llm(temperature=0.0, max_tokens=1024)
 
     user_prompt = f"Question: {question}"

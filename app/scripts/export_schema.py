@@ -26,7 +26,9 @@ def build_schema_dictionary(engine: Engine) -> str:
             count_result = conn.execute(text(f"SELECT COUNT(*) FROM {table}"))
             row_count = int(count_result.scalar_one())
 
-            pk_cols = set(inspector.get_pk_constraint(table, schema="public").get("constrained_columns", []))
+            pk_cols = set(
+                inspector.get_pk_constraint(table, schema="public").get("constrained_columns", [])
+            )
             fks = inspector.get_foreign_keys(table, schema="public")
             fk_map: dict[str, str] = {}
             for fk in fks:
@@ -52,7 +54,7 @@ def build_schema_dictionary(engine: Engine) -> str:
 
 
 def export_schema(output_path: Path = OUTPUT_PATH, engine: Engine | None = None) -> Path:
-    db_engine = engine or create_engine(settings.sync_database_url)
+    db_engine = engine or create_engine(settings.analytics_admin_sync_database_url)
     content = build_schema_dictionary(db_engine)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(content, encoding="utf-8")

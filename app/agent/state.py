@@ -16,3 +16,4 @@ class AgentState(TypedDict, total=False):
     chart_base64: str | None
     chart_error: str | None
     final_answer: str
+    tenant: dict[str, Any] | None

@@ -28,7 +28,11 @@ async def generate_sql_node(state: AgentState) -> dict[str, Any]:
     question = state.get("question", "")
     error_feedback = state.get("sql_error")
     try:
-        sql = await generate_sql(question=question, error_feedback=error_feedback)
+        sql = await generate_sql(
+            question=question,
+            error_feedback=error_feedback,
+            tenant=state.get("tenant"),
+        )
         return {"sql_query": sql, "sql_error": None}
     except Exception as exc:  # noqa: BLE001
         logger.error("SQL generation failed: %s", exc)
@@ -45,7 +49,7 @@ async def execute_sql_node(state: AgentState) -> dict[str, Any]:
         return {"sql_error": state.get("sql_error") or "No SQL query was generated."}
 
     try:
-        result = await execute_read_only_query(sql)
+        result = await execute_read_only_query(sql, tenant=state.get("tenant"))
         return {
             "columns": result.columns,
             "rows": result.rows,

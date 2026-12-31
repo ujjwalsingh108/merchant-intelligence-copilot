@@ -6,10 +6,10 @@
 |---|---|---|---|
 | Local Development | Green for code baseline | Groq is the verified local model integration, and local Docker/pytest tooling exists. | Provider abstraction and provider-neutral tests are still missing. |
 | Internal Staging | Red | Docker and unit tests exist, but AWS deployment, secrets, tenancy, provider controls, CI/CD, and synthetic test isolation are missing. | PR-001, PR-005, PR-007, PR-008, PR-009, PR-010, PR-024 |
-| Customer UAT Staging | Red | Authentication PR-002 is implemented, but tenant enforcement, invite administration, customer analytics ingestion, and the Bedrock-backed UAT path remain incomplete. | PR-003, PR-011, PR-027, PR-010, PR-029 |
-| Ready for Production | Red | SQL guardrails, read-only execution, PII masking, JSON logging, and 39 tests are verified, but Bedrock is not evaluated or implemented and production AWS controls are absent. | PR-001, PR-003, PR-005, PR-006, PR-008, PR-009, PR-010, PR-029 |
-| Ready for First Real Company | Red | The public Olist dataset is the only implemented data; no company lifecycle, isolation, data ingestion, export/deletion, or Bedrock provider decision exists. | PR-002, PR-003, PR-011, PR-015, PR-027, PR-029 |
-| Ready to Scale to Many Companies | Red | No tenant design, queue/worker system, Bedrock quota model, analytics partitioning, or capacity testing exists. | PR-003, PR-016, PR-019, PR-029 |
+| Customer UAT Staging | Red | Local Docker application/analytics DB separation, non-owner runtime roles, tenant RLS, role matrix, auth flows, and two-company cache isolation are verified. Customer UAT still lacks an equivalent staging deployment, customer-source provisioning, and the remaining Bedrock/UAT gates. | PR-003, PR-011, PR-027, PR-010, PR-029 |
+| Ready for Production | Red | SQL guardrails, read-only execution, PII masking, JSON logging, and 102 passing tests are verified. Bedrock is not evaluated or implemented, and production AWS controls are absent. | PR-001, PR-003, PR-005, PR-006, PR-008, PR-009, PR-010, PR-029 |
+| Ready for First Real Company | Red | Company identity and local tenant isolation are implemented, but customer data-source onboarding, lifecycle, export/deletion, support operations, and the Bedrock provider decision remain incomplete. | PR-002, PR-003, PR-011, PR-015, PR-027, PR-029 |
+| Ready to Scale to Many Companies | Red | A local tenant design exists, but queue/worker scaling, Bedrock quota model, analytics partitioning, and capacity testing are not implemented or verified. | PR-003, PR-016, PR-019, PR-029 |
 
 ## 2. Provider and Deployment Strategy
 
@@ -234,7 +234,7 @@ The spike must run before customer UAT or production provider freeze.
 |---|---|---|---|---|---|---|
 | PR-001 | P0 | Security | Verify credential exposure; keep local `.env` risk decision deferred; use fresh staging/prod secrets and secret management | Internal Staging | M | DevOps |
 | PR-002 | P0 | Auth | Implement authentication after company/user data foundation; support enterprise API keys/OIDC SSO as decided | Customer UAT | L | Backend |
-| PR-003 | P0 | Authorization/Tenancy | Enforce tenant context and database-level isolation before prompt, cache, SQL, chart, and synthesis | Customer UAT | L | Backend |
+| PR-003 | P0 | Authorization/Tenancy | Partially implemented: tenant context, permissions, company switch, data sources, cache filters, RLS migration, and tenant role SQL boundaries; full two-company provisioning remains required | Customer UAT | L | Backend |
 | PR-004 | P0 | Security | Add application abuse controls plus AWS WAF and ALB controls | Production | M | Backend |
 | PR-005 | P0 | AI/Integrations | Bound Bedrock/Groq provider calls, E2B/chart processing, and Qdrant/cache separately | Internal Staging | L | AI |
 | PR-006 | P0 | Data | Alembic migrations, RDS backups/PITR, restore drill, expand/contract migrations, and migration ECS task | Internal Staging | L | Backend |
@@ -307,23 +307,20 @@ The spike must run before customer UAT or production provider freeze.
 
 ### PR-003 Implement authorization and company tenant isolation
 - Priority and Gate: P0; Customer UAT
-- Current state: No roles, tenant ID, company boundary, or ownership checks exist. Queries use one public Olist database and semantic cache is global. Cache isolation is also needed before real-company use.
-- Evidence: `app/api/routes.py:25-63`, `app/tools/db_retriever.py:68-94`, `app/tools/semantic_cache.py:66-123`, `app/data/olist_schema.sql:3-67`
-- Gap: No company/user authorization or tenant-isolated database/cache boundary.
+- Implementation status: Partially implemented and locally deployed/verified. Application and analytics databases use separate non-owner runtime roles; admin URLs are absent from the API container. Tenant context, owner/admin/member/viewer permissions, active-company switching, company data sources, chart-aware tenant-filtered cache, RLS, tenant SQL role/search-path execution, Docker-safe demo guard, and a tenant provisioning CLI are implemented. Staging/production deployment and customer-specific source provisioning remain open.
+- Evidence: `app/auth/tenant.py`, `app/api/dependencies.py`, `app/auth/routes.py`, `app/auth/models.py`, `app/tools/db_retriever.py`, `app/tools/semantic_cache.py`, `alembic/versions/20261231_0002_tenant_isolation.py`, `docs/tenant-isolation.md`
+- Verification evidence: full pytest passed 102 tests (one existing LangGraph deprecation warning); Ruff and mypy passed. Disposable PostgreSQL upgrade/downgrade/upgrade and ORM UUID-to-migration storage tests passed. Local API checks verified the role matrix, two-company company/data-source/audit scoping, unauthorized membership/query denial, role downgrade, multi-company switching, cross-user session denial, email verification, invite acceptance, password reset, refresh/logout, tenant-specific cache hits, and company-scoped cache invalidation. Qdrant test points and synthetic application rows were removed after verification; no LLM provider was called.
+- Gap: Equivalent staging/production deployment and customer data-source provisioning have not been verified. Local code and Docker checks do not prove cloud RLS roles, external customer database boundaries, or operational tenant lifecycle.
 - Step by step tasks to complete it:
-  1. Define roles and company provisioning model.
-  2. Add tenant IDs to users, company data, and cache payload keys.
-  3. Require tenant context for query routes and enforce it in SQL/cache/data access.
-  4. Establish tenant context before prompt construction, cache lookup, SQL, chart, and synthesis.
-  5. Choose and implement explicit database enforcement: RLS, tenant views, tenant schema, database-per-tenant, or direct customer database connections.
-  6. Tenant-scope the semantic cache with key/namespace, TTL, invalidation, retention, and deletion.
-  7. Add authorization dependencies to every route and audit sensitive actions.
-  8. Test access to objects and cache entries across two companies.
+  1. Provision separate application and analytics databases plus non-owner runtime roles in staging; keep admin credentials outside the API environment.
+  2. Apply migrations and tenant provisioning in staging, then verify the deployed role matrix and two-company RLS/data-source isolation.
+  3. Decide and implement the customer-source onboarding/provisioning path with PR-027, including its credentials and least-privilege boundary.
+  4. Verify cache invalidation, customer deletion/retention, and audit behavior in staging before customer UAT.
 - Files or folders to create or change: Database migration, auth dependencies, route files, cache, SQL execution, tests.
 - Acceptance criteria: Company A cannot read Company B application or analytics rows, SQL, cache entries, or charts; LLM-generated predicates alone cannot grant access; unauthorized IDs are rejected; every mutation is audited.
 - Verification method: Two-company negative test suite and direct DB/cache inspection.
 - Depends on: PR-002, PR-006, PR-011 Phase A
-- Blocks real companies: Yes — cross-company disclosure is a launch blocker.
+- Blocks real companies: Yes — staging role verification and a customer-source provisioning path remain open despite the passing local two-company checks.
 
 ### PR-004 Secure CORS, headers, and abuse controls
 - Priority and Gate: P0; Production
@@ -988,10 +985,10 @@ The spike must run before customer UAT or production provider freeze.
 
 ## 18. Risks If Launched Today
 
-1. **Any internet caller can invoke `/api/v1/query` without identity, authorization, rate limits, or tenancy.** Impact: abuse, cost runaway, data disclosure risk. Linked to PR-002, PR-003, PR-004, PR-005.
+1. **A production/staging deployment has not been verified.** Local API authentication and tenant isolation pass, but cloud networking, runtime-role grants, secret separation, and deployment rollback are still unproven. Linked to PR-001, PR-003, PR-006, PR-008, PR-009.
 2. **The local `.env` contains live-looking values and Compose contains literals, while repository history exposure is not yet verified.** Impact: possible account/database compromise; verify history and fresh staging/prod secrets. Linked to PR-001.
-3. **The semantic cache is global and stores question/SQL/rows.** Impact: cross-company or stale data could be returned. Linked to PR-003, PR-023.
-4. **No company/user/data model exists.** Impact: cannot onboard or isolate a real company. Linked to PR-011, PR-003.
+3. **The local semantic cache is tenant-scoped, but production cache access, deletion, retention, and backup behavior are not verified.** Impact: customer cache data may outlive access or be unavailable during recovery. Linked to PR-003, PR-023.
+4. **The local company/user model is implemented, but customer data-source provisioning and company lifecycle/export/deletion are incomplete.** Impact: a real company cannot yet be safely provisioned and supported end to end. Linked to PR-011, PR-003, PR-015, PR-027.
 5. **Deployment and infrastructure are placeholders.** Impact: no reproducible staging/production or rollback. Linked to PR-008, PR-006.
 6. **No migration framework or restore test exists.** Impact: schema/data loss during deployment or incident. Linked to PR-006.
 7. **LLM/E2B/Qdrant calls lack complete timeout, cost, and fallback controls.** Impact: hung requests and unpredictable spend. Linked to PR-005.

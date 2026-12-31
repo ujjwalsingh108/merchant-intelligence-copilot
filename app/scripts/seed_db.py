@@ -73,7 +73,7 @@ def seed_database(
     reset: bool = False,
     chunksize: int = 5000,
 ) -> dict[str, int]:
-    db_engine = engine or create_engine(settings.sync_database_url)
+    db_engine = engine or create_engine(settings.analytics_admin_sync_database_url)
     apply_schema(db_engine)
 
     if reset:

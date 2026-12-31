@@ -3,15 +3,15 @@ services:
     image: postgres:15-alpine
     container_name: olist_db_container
     environment:
-      POSTGRES_USER: admin
-      POSTGRES_PASSWORD: secretpassword
-      POSTGRES_DB: olist_db
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U admin -d olist_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -21,8 +21,8 @@ services:
     image: dpage/pgadmin4
     container_name: pgadmin_ui
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@merchant.com
-      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:?set PGADMIN_DEFAULT_EMAIL in .env}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?set PGADMIN_DEFAULT_PASSWORD in .env}
     ports:
       - "5050:80"
     depends_on:
@@ -43,13 +43,45 @@ services:
     build: .
     container_name: merchant_copilot_api
     ports:
-      - "8080:8080"
-    env_file:
-      - .env
+      - "127.0.0.1:8080:8080"
     environment:
-      DATABASE_URL: postgresql://admin:secretpassword@postgres:5432/olist_db
-      QDRANT_URL: http://qdrant:6333
+      PROJECT_NAME: ${PROJECT_NAME:-Merchant Intelligence Copilot}
+      APP_ENV: ${APP_ENV:-local}
       ENVIRONMENT: docker
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
+      APPLICATION_RUNTIME_DATABASE_URL: ${APPLICATION_RUNTIME_DATABASE_URL}
+      APPLICATION_RUNTIME_DATABASE_ROLE: ${APPLICATION_RUNTIME_DATABASE_ROLE}
+      ANALYTICS_DATABASE_URL: ${ANALYTICS_DATABASE_URL}
+      ANALYTICS_RUNTIME_DATABASE_ROLE: ${ANALYTICS_RUNTIME_DATABASE_ROLE}
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
+      E2B_API_KEY: ${E2B_API_KEY}
+      QDRANT_URL: http://qdrant:6333
+      AUTH_REGISTRATION_ENABLED: ${AUTH_REGISTRATION_ENABLED:-true}
+      AUTH_REQUIRE_EMAIL_VERIFICATION: ${AUTH_REQUIRE_EMAIL_VERIFICATION:-true}
+      AUTH_ACCESS_TOKEN_TTL_MINUTES: ${AUTH_ACCESS_TOKEN_TTL_MINUTES:-15}
+      AUTH_REFRESH_TOKEN_TTL_DAYS: ${AUTH_REFRESH_TOKEN_TTL_DAYS:-30}
+      AUTH_SESSION_ABSOLUTE_TTL_DAYS: ${AUTH_SESSION_ABSOLUTE_TTL_DAYS:-30}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-merchant-intelligence-copilot}
+      AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:-merchant-intelligence-copilot-api}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_COOKIE_SAMESITE: ${AUTH_COOKIE_SAMESITE:-lax}
+      AUTH_CORS_ALLOWED_ORIGINS: ${AUTH_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      AUTH_ACTION_BASE_URL: ${AUTH_ACTION_BASE_URL:-http://localhost:8080/auth/action}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_FROM: ${EMAIL_FROM:-no-reply@example.local}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Merchant Intelligence Copilot}
+      EMAIL_REPLY_TO: ${EMAIL_REPLY_TO:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_TIMEOUT_SECONDS: ${RESEND_TIMEOUT_SECONDS:-10}
+      DEMO_DATA_SOURCE_ENABLED: ${DEMO_DATA_SOURCE_ENABLED:-true}
+      DEMO_ANALYTICS_ROLE: ${DEMO_ANALYTICS_ROLE:-olist_demo_reader}
+      SEMANTIC_CACHE_TTL_HOURS: ${SEMANTIC_CACHE_TTL_HOURS:-24}
+      TENANT_QUERY_TIMEOUT_MS: ${TENANT_QUERY_TIMEOUT_MS:-10000}
+      TENANT_QUERY_MAX_ROWS: ${TENANT_QUERY_MAX_ROWS:-500}
     depends_on:
       postgres:
         condition: service_healthy

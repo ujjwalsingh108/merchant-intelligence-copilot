@@ -1,13 +1,17 @@
 import re
+import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.auth.models import Base
+from app.auth.models import AuthActionToken, Base, Company, CompanyDataSource, Membership, User
 from app.auth.routes import _fake_email
+from app.auth.security import sha256_token
 from app.core.application_database import get_application_db
 from app.core.config import settings
 from app.main import app
@@ -36,8 +40,14 @@ async def auth_db() -> AsyncIterator[AsyncSession]:
 async def auth_environment(auth_db: AsyncSession):
     old_provider = settings.EMAIL_PROVIDER
     old_registration = settings.AUTH_REGISTRATION_ENABLED
+    old_app_env = settings.APP_ENV
+    old_environment = settings.ENVIRONMENT
+    old_demo = settings.DEMO_DATA_SOURCE_ENABLED
     settings.EMAIL_PROVIDER = "fake"
     settings.AUTH_REGISTRATION_ENABLED = True
+    settings.APP_ENV = "local"
+    settings.ENVIRONMENT = "local"
+    settings.DEMO_DATA_SOURCE_ENABLED = True
     _fake_email.messages.clear()
 
     async def override_db():
@@ -48,6 +58,9 @@ async def auth_environment(auth_db: AsyncSession):
     app.dependency_overrides.pop(get_application_db, None)
     settings.EMAIL_PROVIDER = old_provider
     settings.AUTH_REGISTRATION_ENABLED = old_registration
+    settings.APP_ENV = old_app_env
+    settings.ENVIRONMENT = old_environment
+    settings.DEMO_DATA_SOURCE_ENABLED = old_demo
 
 
 def action_token(message_text: str) -> str:
@@ -124,6 +137,52 @@ async def test_generic_duplicate_and_invalid_password() -> None:
             json={"email": "other@example.com", "password": "short"},
         )
         assert invalid.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_invite_accept_activates_membership(auth_db: AsyncSession) -> None:
+    user_id = uuid.uuid4()
+    company = Company(id=uuid.uuid4(), name="Invited Company", status="active")
+    membership = Membership(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        user_id=user_id,
+        role="member",
+        status="invited",
+    )
+    raw_token = "invite-token-for-test-only-000000000000000000000000000000"
+    user = User(
+        id=user_id,
+        email="invited@example.com",
+        password_hash="unused",
+        status="active",
+    )
+    auth_db.add_all(
+        [
+            company,
+            membership,
+            user,
+            AuthActionToken(
+                user_id=user_id,
+                membership_id=membership.id,
+                purpose="invite",
+                token_hash=sha256_token(raw_token),
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            ),
+        ]
+    )
+    await auth_db.commit()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/v1/auth/invites/accept",
+            json={"token": raw_token, "password": "accepted-invite-password"},
+        )
+
+    assert response.status_code == 200
+    await auth_db.refresh(user)
+    await auth_db.refresh(membership)
+    assert user.email_verified_at is not None
+    assert membership.status == "active"
 
 
 @pytest.mark.asyncio
@@ -247,3 +306,103 @@ async def test_generic_auth_responses_survive_email_delivery_failure() -> None:
             json={"email": "delivery-failure@example.com"},
         )
         assert forgot.status_code == 202
+
+
+@pytest.mark.asyncio
+async def test_staging_registration_does_not_assign_demo_source(
+    auth_db: AsyncSession,
+) -> None:
+    settings.APP_ENV = "production"
+    settings.DEMO_DATA_SOURCE_ENABLED = True
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "production-new-company@example.com",
+                "password": "long-secure-password",
+            },
+        )
+        assert response.status_code == 202
+
+    sources = list((await auth_db.execute(select(CompanyDataSource))).scalars().all())
+    assert sources == []
+
+
+@pytest.mark.asyncio
+async def test_local_docker_registration_assigns_demo_source(
+    auth_db: AsyncSession,
+) -> None:
+    settings.ENVIRONMENT = "docker"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "local-docker@example.com", "password": "long-secure-password"},
+        )
+        assert response.status_code == 202
+
+    sources = list((await auth_db.execute(select(CompanyDataSource))).scalars().all())
+    assert len(sources) == 1
+    assert sources[0].kind == "demo_olist"
+
+
+@pytest.mark.asyncio
+async def test_company_switch_uses_only_active_membership(
+    auth_db: AsyncSession,
+) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        register = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "switch-user@example.com", "password": "long-secure-password"},
+        )
+        assert register.status_code == 202
+        verify_token = action_token(_fake_email.messages[-1].text)
+        assert (
+            await client.post(
+                "/api/v1/auth/verify-email",
+                json={"token": verify_token},
+            )
+        ).status_code == 200
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "switch-user@example.com", "password": "long-secure-password"},
+        )
+        assert login.status_code == 200
+        old_access = login.json()["access_token"]
+
+        user = (
+            await auth_db.execute(select(User).where(User.email == "switch-user@example.com"))
+        ).scalar_one()
+        company_b = Company(name="Company B", status="active")
+        auth_db.add(company_b)
+        await auth_db.flush()
+        auth_db.add(
+            Membership(
+                company_id=company_b.id,
+                user_id=user.id,
+                role="admin",
+                status="active",
+            )
+        )
+        await auth_db.commit()
+
+        switch = await client.post(
+            "/api/v1/auth/switch-company",
+            json={"company_id": str(company_b.id)},
+            headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+        )
+        assert switch.status_code == 200
+        new_access = switch.json().get("access_token") if "access_token" in switch.json() else None
+        assert new_access is None
+
+        old_me = await client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {old_access}"},
+        )
+        assert old_me.status_code == 401
+
+        nonexistent = await client.post(
+            "/api/v1/auth/switch-company",
+            json={"company_id": str(uuid.uuid4())},
+            headers={"Authorization": "Bearer invalid"},
+        )
+        assert nonexistent.status_code == 401
