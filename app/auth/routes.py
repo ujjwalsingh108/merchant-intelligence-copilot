@@ -16,7 +16,7 @@ from app.api.dependencies import (
     set_auth_cookies,
     validate_csrf,
 )
-from app.auth.email import ConsoleEmailProvider, FakeEmailProvider, UseSendEmailProvider
+from app.auth.email import ConsoleEmailProvider, FakeEmailProvider, ResendEmailProvider
 from app.auth.models import AuthSession
 from app.auth.rate_limit import LocalRateLimiter
 from app.auth.schemas import (
@@ -50,18 +50,21 @@ def get_email_provider():
     provider = settings.EMAIL_PROVIDER.lower()
     if provider == "fake":
         return _fake_email
-    if provider == "usesend":
-        if not settings.USESEND_API_KEY:
-            raise RuntimeError("USESEND_API_KEY is required for the usesend email provider")
-        return UseSendEmailProvider(
-            settings.USESEND_API_KEY,
-            base_url=settings.USESEND_BASE_URL,
-            timeout_seconds=settings.USESEND_TIMEOUT_SECONDS,
+    if provider == "resend":
+        if not settings.RESEND_API_KEY:
+            raise RuntimeError("RESEND_API_KEY is required for the resend email provider")
+        if not settings.EMAIL_FROM:
+            raise RuntimeError("EMAIL_FROM is required for the resend email provider")
+        return ResendEmailProvider(
+            settings.RESEND_API_KEY,
+            timeout_seconds=settings.RESEND_TIMEOUT_SECONDS,
             from_email=settings.EMAIL_FROM,
             from_name=settings.EMAIL_FROM_NAME,
             reply_to=settings.EMAIL_REPLY_TO,
         )
-    return ConsoleEmailProvider()
+    if provider == "console":
+        return ConsoleEmailProvider()
+    raise RuntimeError("Unsupported EMAIL_PROVIDER; use console, fake, or resend")
 
 
 def get_auth_service(

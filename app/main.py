@@ -46,12 +46,14 @@ def validate_auth_startup() -> None:
             )
         if not settings.AUTH_ACTION_BASE_URL.lower().startswith("https://"):
             raise RuntimeError("AUTH_ACTION_BASE_URL must use HTTPS outside local development")
-        if settings.EMAIL_PROVIDER.lower() != "usesend":
-            raise RuntimeError("EMAIL_PROVIDER=usesend is required outside local development")
-        if not settings.USESEND_API_KEY:
-            raise RuntimeError("USESEND_API_KEY is required outside local development")
+        if settings.EMAIL_PROVIDER.lower() != "resend":
+            raise RuntimeError("EMAIL_PROVIDER=resend is required outside local development")
+        if not settings.RESEND_API_KEY:
+            raise RuntimeError("RESEND_API_KEY is required outside local development")
         if not settings.EMAIL_FROM or settings.EMAIL_FROM.endswith("@example.local"):
-            raise RuntimeError("A verified EMAIL_FROM sender is required outside local development")
+            raise RuntimeError(
+                "A verified Resend sender EMAIL_FROM is required outside local development"
+            )
         if settings.AUTH_COOKIE_SECURE is not True:
             raise RuntimeError("AUTH_COOKIE_SECURE=true is required outside local development")
 

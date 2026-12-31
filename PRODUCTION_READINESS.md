@@ -62,7 +62,7 @@
 - CloudWatch Logs, metrics, alarms, and dashboards.
 - S3 for approved exports and evaluation artifacts, with separate retention and access controls.
 - SQS plus an ECS worker only if asynchronous query, chart, export, or email processing becomes necessary.
-- SES or useSend for transactional email after the domain and sender decision.
+- Resend or SES for transactional email after the domain and sender decision.
 - Semantic cache selection remains open: Qdrant Cloud, self-hosted Qdrant, OpenSearch vector search, or RDS pgvector.
 
 - Separate staging and production AWS accounts are preferred.
@@ -259,7 +259,7 @@ The spike must run before customer UAT or production provider freeze.
 | PR-025 | P2 | DevOps | Provider/model/guardrail/cache/chart feature flags with rollback behavior | Production | M | DevOps |
 | PR-026 | P0 | AWS Platform | AWS account baseline: accounts, Identity Center, MFA, CloudTrail, GuardDuty, Security Hub, budgets, tags | Internal Staging | L | DevOps |
 | PR-027 | P0 | Data Architecture | Decide and implement real customer ingestion and separate application/analytics databases | Before Customer UAT | L | Backend |
-| PR-028 | P1 | Integrations | Domain, Route 53, ACM, SES/useSend, invite/reset email, bounce/complaint handling | Customer UAT | M | DevOps |
+| PR-028 | P1 | Integrations | Domain, Route 53, ACM, Resend or SES, invite/reset email, bounce/complaint handling | Customer UAT | M | DevOps |
 | PR-029 | P0 | AI/Cost | Bedrock model/inference-profile selection, quota, Region/residency, cost, and go/no-go record | Before Customer UAT | L | AI |
 | PR-030 | P1 | Resilience | RTO/RPO, RDS resilience, backups, restore, rebuild, cross-Region and recovery Region decision | Production | L | DevOps |
 
@@ -749,7 +749,7 @@ The spike must run before customer UAT or production provider freeze.
 - Step by step tasks to complete it:
   1. Decide the owned domain and frontend/API DNS names.
   2. Configure Route 53 and ACM certificate validation.
-  3. Decide SES or useSend and production sender limits.
+  3. Decide Resend or SES and production sender limits. Resend requires `RESEND_API_KEY`, `EMAIL_FROM`, and a verified sending domain.
   4. Configure SPF, DKIM, DMARC, bounce, complaint, and suppression handling.
   5. Implement invite and password-reset email flows only after auth and secrets are ready.
 - Files or folders to create or change: Domain/DNS infrastructure, email sender module, auth routes/templates, Secrets Manager, runbooks.
@@ -965,7 +965,7 @@ The spike must run before customer UAT or production provider freeze.
 | Bedrock quotas and model access | AWS Service Quotas and Bedrock console | RPM/TPM/headroom evidence and quota-increase record |
 | Bedrock guardrails and invocation logging | AWS Bedrock console | Guardrail ID/version, processing Region, invocation-log decision |
 | Bedrock per-query and per-company unit economics | AWS billing and application cost ledger | Approved cost model and budget/alarm evidence |
-| Domain ownership, Route 53, ACM, and SES/useSend sender approval | Domain/DNS/provider consoles | Valid certificates, DNS records, SPF/DKIM/DMARC, sender limits |
+| Domain ownership, Route 53, ACM, and Resend or SES sender approval | Domain/DNS/provider consoles | Valid certificates, DNS records, SPF/DKIM/DMARC, sender limits |
 | AWS WAF, OIDC, ALB, ECS scaling, and image scanning | AWS/GitHub settings | Policy, trust policy, deployment approval, scan report |
 | RTO/RPO and cross-Region recovery | Operations/business owner and AWS console | Approved objectives and restore/failover test |
 
@@ -978,7 +978,7 @@ The spike must run before customer UAT or production provider freeze.
 - Real-customer data ingestion: CSV/Excel upload, managed ETL, direct read-only database, external connectors, or a combination.
 - Tenant database enforcement: RLS, tenant views, tenant schema, database-per-tenant, or direct customer database.
 - API-only product versus frontend hosting via S3/CloudFront or ECS.
-- Email provider and owned domain: SES or useSend, sender, and SPF/DKIM/DMARC.
+- Email provider and owned domain: Resend or SES, sender, and SPF/DKIM/DMARC.
 - Semantic cache: Qdrant Cloud, self-hosted Qdrant, OpenSearch vector search, or RDS pgvector.
 - E2B versus deterministic Plotly/Vega-Lite chart-spec generation.
 - Whether first-pilot semantic-cache payloads include result rows.

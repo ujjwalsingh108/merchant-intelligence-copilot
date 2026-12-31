@@ -4,7 +4,7 @@ Merchant Intelligence Copilot is a FastAPI application that turns natural-langua
 
 ## Authentication setup
 
-Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Copy `.env.example` to `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, apply migrations with `alembic upgrade head`, and start with `make run`. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, useSend configuration, and known limitations.
+Local authentication uses email/password registration, console-email verification, HTTP-only access/refresh cookies, and optional Bearer access tokens. Copy `.env.example` to `.env`, set `APP_ENV=local` and `EMAIL_PROVIDER=console`, apply migrations with `alembic upgrade head`, and start with `make run`. For real delivery, merge `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` into the existing `.env`; `EMAIL_FROM` must use a verified Resend sending domain. See [docs/auth.md](docs/auth.md) for local setup, cookies/CSRF, Resend configuration, and known limitations.
 
 ## 1. Objective
 

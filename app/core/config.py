@@ -36,9 +36,8 @@ class Settings(BaseSettings):
     EMAIL_FROM: str = "no-reply@example.local"
     EMAIL_FROM_NAME: str = "Merchant Intelligence Copilot"
     EMAIL_REPLY_TO: str | None = None
-    USESEND_API_KEY: str | None = None
-    USESEND_BASE_URL: str = "https://app.usesend.com"
-    USESEND_TIMEOUT_SECONDS: float = 10.0
+    RESEND_API_KEY: str | None = None
+    RESEND_TIMEOUT_SECONDS: float = 10.0
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -66,9 +65,10 @@ class Settings(BaseSettings):
             return url.replace("postgres://", "postgresql+asyncpg://", 1)
         return url
 
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]
 
-settings: Settings = get_settings()
 
+settings: Settings = get_settings()

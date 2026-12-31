@@ -20,9 +20,9 @@ PR-003 still owns company tenant isolation. The semantic cache is not used for a
 
 Browser clients receive HttpOnly access and refresh cookies plus a readable CSRF cookie. State-changing cookie-authenticated auth/query requests require `X-CSRF-Token`. Bearer-token requests do not require CSRF.
 
-## useSend
+## Resend
 
-Set `EMAIL_PROVIDER=usesend`, `USESEND_API_KEY`, `EMAIL_FROM`, and an HTTPS `AUTH_ACTION_BASE_URL` in staging or production. The sender domain must be verified. Automated tests use the fake provider and mocked HTTP transport.
+Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`, and an HTTPS `AUTH_ACTION_BASE_URL` in staging or production. The sender domain must be verified in Resend before real email delivery. Local development defaults to `EMAIL_PROVIDER=console`; automated tests use the fake provider or mocked Resend HTTP transport. Existing `.env` files should be updated by adding or changing only these variable names, not by overwriting the file with `.env.example`.
 
 ## Limitations
 

@@ -223,3 +223,27 @@ async def test_query_requires_verified_authentication() -> None:
             headers={"Authorization": "Bearer malformed"},
         )
         assert malformed.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_generic_auth_responses_survive_email_delivery_failure() -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        _fake_email.fail_next_error = "provider_unavailable"
+        register = await client.post(
+            "/api/v1/auth/register",
+            json={"email": "delivery-failure@example.com", "password": "long-secure-password"},
+        )
+        assert register.status_code == 202
+
+        resend = await client.post(
+            "/api/v1/auth/resend-verification",
+            json={"email": "delivery-failure@example.com"},
+        )
+        assert resend.status_code == 202
+
+        _fake_email.fail_next_error = "provider_unavailable"
+        forgot = await client.post(
+            "/api/v1/auth/forgot-password",
+            json={"email": "delivery-failure@example.com"},
+        )
+        assert forgot.status_code == 202
